@@ -1,0 +1,18 @@
+import assert from 'node:assert/strict';
+import worker,{Mailbox} from './worker.mjs';
+const values=new Map(),state={storage:{get:async k=>values.get(k),put:async(k,v)=>values.set(k,structuredClone(v)),setAlarm:async()=>{},deleteAll:async()=>values.clear()},blockConcurrencyWhile:fn=>fn()};
+const box=new Mailbox(state);const auth=Buffer.alloc(32,1).toString('base64');const env={INSTALL_KEY:'test-installation-key',MAILBOX:{idFromName:x=>x,get:()=>({fetch:r=>box.fetch(r)})}};
+const call=(path,body,token=auth)=>worker.fetch(new Request('https://relay.example/'+path,{method:body?'POST':'GET',headers:{'X-Relay-Key':'test-installation-key',Authorization:'Bearer '+token,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined}),env);
+assert.equal((await call('queue',null,'invalid')).status,401);
+const e={Id:'a'.repeat(32),Iv:Buffer.alloc(12).toString('base64'),Data:Buffer.alloc(40).toString('base64')};
+assert.equal((await call('queue',e)).status,200);assert.equal((await (await call('queue',e)).json()).duplicate,true);
+assert.equal((await call('queue',{...e,Data:Buffer.alloc(40,2).toString('base64')})).status,409);
+assert.equal((await (await call('queue')).json()).orders.length,1);
+assert.equal((await call('receipt',{Id:e.Id,Status:'Imported',Delivered:0})).status,200);
+assert.equal((await (await call('queue')).json()).orders.length,0);assert.equal((await (await call('receipt')).json()).receipts.length,1);
+assert.equal((await call('queue',e)).status,200);assert.equal((await (await call('queue')).json()).orders.length,0);
+assert.equal((await call('receipt',{Id:e.Id,Status:'x',Delivered:-1})).status,400);
+values.get('rows')[0].expires=0;assert.equal((await (await call('receipt')).json()).receipts.length,0);
+for(let n=0;n<50;n++)assert.equal((await call('queue',{...e,Id:n.toString(16).padStart(32,'0')})).status,200);
+assert.equal((await call('queue',{...e,Id:'f'.repeat(32)})).status,429);
+console.log('RELAY PASSED: auth, immutable idempotent enqueue, conflict, receipts, non-replay, expiry, invalid data and capacity. Mocked storage only.');

@@ -222,6 +222,13 @@ jobs:
         run: |
           & 'Torn Commander/TEST_FINANCE.ps1'
           if ($LASTEXITCODE -ne 0) { throw 'Finance regression failed; release withheld.' }
+      - name: Check encrypted phone orders and Blackjack policy
+        shell: pwsh
+        run: |
+          & 'Torn Commander/TEST_PHONE_BLACKJACK.ps1'
+          if ($LASTEXITCODE -ne 0) { throw 'Phone/Blackjack tests failed.' }
+          node PhoneRelay/test.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Relay tests failed.' }
       - name: Package tracked source only
         id: package
         shell: pwsh

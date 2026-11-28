@@ -9,7 +9,7 @@ public static class CasinoTracking {
   s.Readings.Add(new(){At=now,Bankroll=bankroll,Net=0});return s;
  }
  public static void Update(CasinoSession s,decimal bankroll,decimal deposited,decimal withdrawn,DateTime now){
-  if(s.Slots!=null)throw new InvalidOperationException("Slot batch totals come from verified receipts; use its Pause / Stop controls.");
+  if(s.Slots!=null||s.Blackjack!=null)throw new InvalidOperationException("Slot batch totals come from verified receipts; use its Pause / Stop controls.");
   foreach(var v in new[]{bankroll,deposited,withdrawn})Money(v);
   if(!s.Active)throw new InvalidOperationException("This session has ended. Start a new session.");
   // Funding figures are lifetime session totals, not deltas: replaying the same update cannot add money twice.
@@ -24,5 +24,5 @@ public static class CasinoTracking {
    s.Readings.Add(new(){At=now,Bankroll=bankroll,Net=s.ProfitLoss});
   s.Readings=s.Readings.TakeLast(500).ToList();
  }
- public static object View(CasinoSession s)=>new{s.Id,s.Date,s.Game,s.Active,s.StartBankroll,s.EndBankroll,s.Deposits,s.Withdrawals,s.ProfitLoss,s.StopLoss,s.ProfitTarget,s.LimitReached,s.LimitReachedUtc,s.EndedUtc,s.Notes,automatedSlots=s.Slots!=null,slots=s.Slots is {} b?new{b.Status,b.Note,b.Bet,completed=b.Receipts.Count,b.Limit,b.Staked,b.Won,b.Net,b.LastTokens,pending=b.Pending!=null}:null,points=s.Readings};
+ public static object View(CasinoSession s)=>new{s.Id,s.Date,s.Game,s.Active,s.StartBankroll,s.EndBankroll,s.Deposits,s.Withdrawals,s.ProfitLoss,s.StopLoss,s.ProfitTarget,s.LimitReached,s.LimitReachedUtc,s.EndedUtc,s.Notes,blackjack=s.Blackjack,automatedSlots=s.Slots!=null,slots=s.Slots is {} b?new{b.Status,b.Note,b.Bet,completed=b.Receipts.Count,b.Limit,b.Staked,b.Won,b.Net,b.LastTokens,pending=b.Pending!=null}:null,points=s.Readings};
 }

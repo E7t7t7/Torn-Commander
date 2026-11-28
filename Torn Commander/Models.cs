@@ -111,6 +111,7 @@ public sealed class CasinoReading{
 }
 public sealed class CasinoSession
 {
+    public BlackjackBatch? Blackjack{get;set;}
     public string Id {get;set;}=Guid.NewGuid().ToString("N");
     public string ProfileId {get;set;}=""; // Legacy records stay unassigned until explicitly adopted.
     public bool Active {get;set;}
@@ -240,6 +241,7 @@ public sealed class MarketScanResult
 
 public sealed class LossOrder
 {
+    public string PhoneOrderId{get;set;}="";public bool PhoneStartAttempted{get;set;}
     public string DiscordContractId{get;set;}="";public string DiscordMessageUrl{get;set;}="";public bool DiscordJoined{get;set;}public DateTime? DiscordCopiedUtc{get;set;}public int DiscordSharedRemaining{get;set;}
     public string SourceService {get;set;}="Direct";
     public long RemoteClaimId{get;set;}public string RemoteOrderNumber{get;set;}="";public string RemoteProfileId{get;set;}="";

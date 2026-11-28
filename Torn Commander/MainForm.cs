@@ -1612,6 +1612,7 @@ public sealed partial class MainForm : Form
             TickItemMonitor();
             TickFactionActivity();
             TickFFSeller();
+            TickPhoneOrders();
             TickFinance();
         };
     }

@@ -81,6 +81,9 @@ internal static class CredentialManager
     public static string? LoadSellerKey(string profile)=>Read(SellerTarget(profile));
     public static void SaveSellerKey(string profile,string key){if(!System.Text.RegularExpressions.Regex.IsMatch(key,"^[A-Za-z0-9]{16}$"))throw new ArgumentException("Use a 16-character FFScouter seller key.");Write(SellerTarget(profile),key);}
     public static void ForgetSellerKey(string profile)=>CredDelete(SellerTarget(profile),CredTypeGeneric,0);
+    public static string? LoadPhonePair(string profile)=>Read(SellerTarget(profile)+":PhonePair");
+    public static void SavePhonePair(string profile,string json)=>Write(SellerTarget(profile)+":PhonePair",json);
+    public static void ForgetPhonePair(string profile)=>CredDelete(SellerTarget(profile)+":PhonePair",CredTypeGeneric,0);
     private static void Write(string target, string value)
     {
         var bytes = Encoding.Unicode.GetBytes(value);

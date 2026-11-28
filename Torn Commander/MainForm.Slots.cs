@@ -11,6 +11,7 @@ public sealed partial class MainForm {
   string profile=ReadWorkerString(request,"profileId");
   if(profile!=CurrentProfileId)return;
   try{
+   if(_blackjackBusy)throw new InvalidDataException("Pause Blackjack before starting a Slots operation.");
    if(action=="slotsOpen"){if(!IsSlotsPage(Active()))await AddBrowserTabAsync(TornRoutes.Slots);return;}
    var active=_casino.SingleOrDefault(x=>x.ProfileId==profile&&x.Active);
    if(action=="slotsReset"){

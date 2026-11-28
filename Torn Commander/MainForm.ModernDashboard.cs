@@ -80,6 +80,7 @@ public sealed partial class MainForm
                 case "levelScoutKey": case "levelScoutSave": case "levelScoutSearch": case "levelScoutScan": case "levelLoadBaldr": case "levelSave": case "levelSources": case "levelMedical": case "levelReadInventory": case "levelSkip": case "levelRound": case "levelResult": case "levelCheck": case "levelOpen":
                     await HandleLevelingAsync(cmd,root); break;
                 case "gearScan": case "gearCancel": case "gearOpen": await HandleGear(cmd,root); break;
+                case "bjStart": case "bjPause": case "bjStop": case "bjResume": case "bjReset": await HandleBlackjack(cmd,root); break;
                 case "slotsOpen": case "slotsStart": case "slotsPause": case "slotsResume": case "slotsStop": case "slotsReset": await HandleSlots(cmd,root); break;
                 case "casinoOpen": case "casinoRead": case "casinoStart": case "casinoUpdate": case "casinoEnd": case "casinoAdopt": case "casinoDelete": await HandleCasino(cmd,root); break;
                 case "financeSync": case "financeStop": case "financeSettings": case "financeEntry": case "financeDelete": case "financeExport": await HandleFinance(cmd,root); break;
@@ -115,6 +116,7 @@ public sealed partial class MainForm
                 case "intelClientRequest": await AddBrowserTabAsync("https://torn-intel.com/contact"); break;
                 case "ffState": case "ffConnect": case "ffForget": case "ffSettings": case "ffRefresh": case "ffClaim": case "ffClaimEnergy": case "ffClaimBoth": case "ffStartBoth": case "ffComplete": case "ffStart": case "ffPause": case "ffResume": case "ffTarget": case "ffResolve": await HandleFFAction(cmd,root); break;
                 case "lossLedgerRefresh": RefreshLossLedger(); break;
+                case "phonePair": case "phoneArm": case "phoneForget": await HandlePhone(cmd,root); break;
                 case "gorillaOpen": case "gorillaPreview": case "gorillaImport": await HandleGorilla(cmd,root); break;
                 case "lossCreate": CreateDashboardLossOrder(root); break;
                 case "lossXConfirm": case "lossXCancel": await ConfirmLossExchangeAsync(cmd,root); break;
@@ -414,6 +416,7 @@ public sealed partial class MainForm
                     itemIntelligence = ItemIntelligenceDashboard(),
                     city=CityDashboard(),
                     gorilla=GorillaDashboard(),
+                    phone=PhoneDashboard(),
                     ffSeller=FFDashboard(),
                     finance=FinanceDashboard(),
                     lossXChoice=LossExchangeChoice(),
@@ -845,6 +848,7 @@ html[data-theme] .toggle input{accent-color:var(--blue)}
  <h3>Active claims and previous contracts</h3>
  <div id="ffSellerPending" class="sub"></div><button class="btn" id="ffSellerResolve" onclick="ffResolve()">I reviewed the refreshed claims — clear uncertain request</button>
  <div id="ffSellerClaims"></div><p class="sub">Eight figures use provider-reported deliveries/earnings and confirmed payment status. API history is retained locally beyond seven days. Phone-only older history is not automatically copied; current claims are discovered through FFScouter. Mail references do not mark payment received.</p></details>
+ <details class="card" style="margin-top:12px"><summary>Phone → home PC · manually joined orders</summary><div class="sub">Enter a target ID and loss count on your phone. A deployed HTTPS relay is required. Pair separately for each Torn account; keep pairing text private. Joining / leaving Gorilla remains manual. No FFScouter reservation is created.</div><label>Your deployed relay URL<input id="phoneUrl" type="url" placeholder="https://your-relay.workers.dev"></label><label>Relay installation key<input id="phoneAccess" type="password" autocomplete="off" placeholder="32-byte Base64 secret configured on your relay"></label><div class="actions"><button class="btn" onclick="send('phonePair',{profileId:S.profileId,url:$('phoneUrl').value,access:$('phoneAccess').value});$('phoneAccess').value=''">Create / replace private phone pairing</button><button class="btn" onclick="send('phoneArm',{profileId:S.profileId,armed:true})">Allow phone orders to start at home</button><button class="btn" onclick="send('phoneArm',{profileId:S.profileId,armed:false})">Disarm phone orders</button><button class="btn" onclick="send('phoneForget',{profileId:S.profileId})">Remove pairing</button></div><div id="phoneNote" class="notice info"></div><div id="phoneOrders"></div></details>
  <details class="card" id="gorillaPanel" style="margin-top:12px"><summary>Fallback · Gorilla Mercenary Services (Discord)</summary>
 <p class="sub">Use when you want a lower-paying alternative. Join Contract in Gorilla's Discord first. Then copy only its latest Live Contract Progress card and paste it below. Commander creates a local batch; it does not press Join, reserve slots, verify payment or leave the Discord contract.</p>
 <div class="actions"><button class="btn" onclick="gorillaAction('gorillaOpen')">1. Open Gorilla Discord — join/leave there</button></div>
@@ -914,6 +918,7 @@ html[data-theme] .toggle input{accent-color:var(--blue)}
  <section class="page" id="casino"><div class="top"><div><div class="eyebrow">Fixed-stake Slots batches · hand advisers</div><div class="bigtitle">Casino desk</div><div class="sub">Run a Slots batch, track results and keep each account separate.</div></div></div>
  <div class="actions"><button class="btn primary" onclick="casinoAction('casinoOpen',{game:'Blackjack'})">Open Blackjack</button><button class="btn" onclick="casinoAction('casinoOpen',{game:'Poker'})">Open casino / Poker</button></div>
  <div class="notice info" id="casinoSessionNote" role="status"></div>
+ <div class="card" style="margin:14px 0"><div class="section">Blackjack · token batch</div><div class="sub">Automatic Hit / Stand using an eight-deck, dealer-stands-on-17 baseline. No split, double-down or insurance. Six-card Charlie choices are approximate. No paid AI calls. Betting progressions cannot remove the house edge.</div><div class="formgrid"><label>Base bet ($)<input id="bjBatchBet" type="number" value="1000" min="1"></label><label>Maximum bet ($)<input id="bjBatchMax" type="number" value="1000" min="1"></label><label>Bankroll % per hand (0 = fixed)<input id="bjBatchPercent" type="number" value="0" min="0" max="5" step="0.1"></label><label>Maximum hands<input id="bjBatchCount" type="number" min="1" max="10000" value="100"></label><label><input id="bjBatchAll" type="checkbox"> Use all starting tokens</label><label>Stop after losing ($; 0 = off)<input id="bjBatchLoss" type="number" value="0" min="0"></label><label>Stop after profiting ($; 0 = off)<input id="bjBatchTarget" type="number" value="0" min="0"></label></div><div class="actions"><button class="btn primary" onclick="bjBatchStart()">Start Blackjack batch</button><button class="btn" onclick="casinoAction('bjPause')">Pause</button><button class="btn" onclick="casinoAction('bjResume')">Resume / check pending hand</button><button class="btn" onclick="casinoAction('bjStop')">Stop batch</button><button class="btn" onclick="casinoAction('bjReset')">Close / reset batch…</button></div><div class="sub">Keep Blackjack open. Full Torn API access is required for settled-hand receipts. Use this account on one device. Limits are checked between hands; the final loss can cross a stop limit. Changing bet settings requires a new finished batch.</div><div id="bjBatchState" class="notice info" role="status"></div></div>
  <div class="card" style="margin:14px 0"><div class="section">Slots · choose once, run the batch</div>
  <div class="sub">One Start runs the selected number of spins at a fixed stake. Leave Commander running with Slots open. No token refills, withdrawals or stake increases. A Full-access Torn API key is needed to verify results.</div>
  <div id="slotsSetup"><div class="formgrid">
@@ -1598,7 +1603,9 @@ let gorillaIdentity='',gorillaPreviewIdentity='',gorillaDraft=null;
 function gorillaAction(cmd){const payload={profileId:S.profileId,link:$('gorillaLink').value.trim()};if(cmd==='gorillaPreview')payload.text=$('gorillaText').value;if(cmd==='gorillaImport'){const count=Number($('gorillaCount').value);if(!Number.isSafeInteger(count)||count<1){$('gorillaNote').textContent='Choose a whole positive batch count.';return;}Object.assign(payload,{nonce:gorillaDraft?.nonce||'',count,joined:$('gorillaJoined').checked});}send(cmd,payload);}
 function gorillaUseEnergy(){if(gorillaDraft)$('gorillaCount').value=gorillaDraft.maximum;}
 function renderGorilla(d){
- if(!d)return;if(gorillaIdentity!==d.profileId){gorillaIdentity=d.profileId;gorillaPreviewIdentity='';gorillaDraft=null;$('gorillaText').value='';$('gorillaLink').value='';$('gorillaJoined').checked=false;}
+ const p=S.phone;if(p){$('phoneNote').textContent=(p.paired?'Paired to Torn ID '+p.owner:'Not paired')+' · '+(p.armed?'ARMED':'Disarmed')+' · '+p.note;$('phoneOrders').innerHTML=(p.orders||[]).map(o=>'<div class="minirow">'+esc(o.buyerName)+' ['+esc(o.targetPlayerId)+'] · '+o.delivered+'/'+o.requestedLosses+' · '+esc(o.status)+' <button class="btn small" data-phone-order="'+esc(o.id)+'">Select in Loss Desk</button></div>').join('');for(const b of $('phoneOrders').querySelectorAll('[data-phone-order]'))b.onclick=()=>send('lossSelect',{orderId:b.dataset.phoneOrder});}
+
+ if(!d)return;if(gorillaIdentity!==d.profileId){gorillaIdentity=d.profileId;gorillaPreviewIdentity='';gorillaDraft=null;$('phoneUrl').value='';$('phoneAccess').value='';$('gorillaText').value='';$('gorillaLink').value='';$('gorillaJoined').checked=false;}
  gorillaDraft=d.draft||null;$('gorillaNote').textContent=d.note||'';$('gorillaPreview').disabled=!!d.busy;$('gorillaImport').disabled=!!d.busy||!gorillaDraft;
  if(gorillaDraft&&gorillaPreviewIdentity!==gorillaDraft.nonce){gorillaPreviewIdentity=gorillaDraft.nonce;$('gorillaCount').value=Math.min(10,gorillaDraft.maximum||gorillaDraft.contract.remaining);$('gorillaJoined').checked=false;}
  const c=gorillaDraft?.contract;$('gorillaPreviewData').innerHTML=c?'<div class="card"><b>'+esc(c.id)+' · '+esc(c.buyer)+' ['+c.target+']</b><div>'+money(c.pay)+' per loss · '+esc(c.state)+'</div><div class="sub">'+c.verified+' / '+c.requested+' verified across all vendors · '+c.remaining+' shared remaining</div><div class="sub">Selected Torn account ID '+gorillaDraft.player+' · observed energy '+gorillaDraft.energy+' · up to '+gorillaDraft.maximum+' losses using current energy</div><div class="sub">This is a copied snapshot, not a remote claim or live availability guarantee.</div></div>':'';
@@ -1832,6 +1839,7 @@ function slotsPreview(){
  $('slotsCount').disabled=all;
  $('slotsPreview').textContent=all?'Uses the starting token balance (up to 10,000), at '+casinoMoney(bet)+' per spin.':count+' spins × '+casinoMoney(bet)+' = '+casinoMoney(bet*count)+' total stake before winnings. Capped at tokens available at Start.';
 }
+function bjBatchStart(){try{const n=id=>{const text=$(id).value.trim(),v=Number(text);if(text===''||!Number.isFinite(v)||v<0)throw Error('Enter valid Blackjack amounts/count.');return v;};casinoAction('bjStart',{bet:n('bjBatchBet'),maxBet:n('bjBatchMax'),percent:n('bjBatchPercent'),count:n('bjBatchCount'),all:$('bjBatchAll').checked,stopLoss:n('bjBatchLoss'),target:n('bjBatchTarget')});}catch(e){$('bjBatchState').textContent=e.message;}}
 function slotsStart(){
  try{
   const amount=id=>{const text=$(id).value.trim(),n=Number(text);if(text===''||!Number.isFinite(n)||n<0||n>1e12||Math.abs(Math.round(n*100)-n*100)>0.000001)throw Error('Enter a nonnegative money limit (0 = off).');return n;};
@@ -1857,8 +1865,9 @@ function renderSlots(d){
 }
 function renderCasino(d){
  if(!d)return;
+ const bj=(d.active||[]).find(x=>x.blackjack)?.blackjack;$('bjBatchState').textContent=bj?bj.status+' · '+bj.completed+'/'+bj.limit+' hands · Net '+casinoMoney(bj.net)+' · '+bj.note:'No active Blackjack batch. Open the table, choose limits, then Start.';
  const switched=renderCasino.profile!==d.profileId;renderCasino.profile=d.profileId;
- if(switched){$('slotsBet').value='1000';$('slotsCount').value='100';$('slotsAll').checked=false;$('slotsLoss').value='0';$('slotsTarget').value='0';casinoStartReceipt='';casinoSessionIdentity='';for(const id of ['casinoStartBank','casinoCurrent','casinoSessionMemo'])$(id).value='';$('casinoDeposits').value=0;$('casinoWithdrawals').value=0;$('casinoStopLoss').value=1000000;$('casinoTarget').value=1000000;}
+ if(switched){$('bjBatchBet').value=1000;$('bjBatchMax').value=1000;$('bjBatchPercent').value=0;$('bjBatchCount').value=100;$('bjBatchAll').checked=false;$('bjBatchLoss').value=0;$('bjBatchTarget').value=0;$('slotsBet').value='1000';$('slotsCount').value='100';$('slotsAll').checked=false;$('slotsLoss').value='0';$('slotsTarget').value='0';casinoStartReceipt='';casinoSessionIdentity='';for(const id of ['casinoStartBank','casinoCurrent','casinoSessionMemo'])$(id).value='';$('casinoDeposits').value=0;$('casinoWithdrawals').value=0;$('casinoStopLoss').value=1000000;$('casinoTarget').value=1000000;}
  $('casinoSessions').textContent=d.sessions||0;$('casinoNet').textContent=casinoMoney(d.net||0);$('casinoSessionNote').textContent=d.note||'Record settled table bankroll after each hand.';
  renderSlots(d);
  const a=d.active?.[0];$('casinoStartFields').hidden=!!a;$('casinoActive').hidden=!a||!!a.automatedSlots;
