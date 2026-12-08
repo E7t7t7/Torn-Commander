@@ -17,7 +17,7 @@ public sealed partial class MainForm {
 
  private FFSellerState FFFor(string profile){if(!_ffStates.TryGetValue(profile,out var s)){s=IntelStore.Load(profile,"ff-seller",new FFSellerState());_ffStates[profile]=s;if(FFSellerData.MigrateLimit(s))IntelStore.Save(profile,"ff-seller",s);}return s;}
  private void SaveFF(string profile)=>IntelStore.Save(profile,"ff-seller",FFFor(profile));
- private object FFDashboard(){var s=FFFor(CurrentProfileId);return new{profileId=CurrentProfileId,configured=!string.IsNullOrEmpty(CredentialManager.LoadSellerKey(CurrentProfileId)),busy=_ffBusy.Contains(CurrentProfileId),batchBusy=_ffBatchBusy,startBothBusy=_ffStartBothBusy,dualAccounts=_settings.Profiles.Select(p=>new{p.Id,p.Name,active=FFFor(p.Id).Claims.Values.Count(c=>c.Live(DateTime.UtcNow)),connected=!string.IsNullOrEmpty(CredentialManager.LoadSellerKey(p.Id))}).ToList(),activity=_ffActivity.GetValueOrDefault(CurrentProfileId),controlBusy=_ffControlBusy.Contains(CurrentProfileId),s.Player,s.Enabled,s.AutoRun,s.AutoFinish,s.SessionLimit,s.Cap,s.LastSync,s.Note,s.Pending,totals=FFSellerData.Totals(s),contracts=s.Contracts,claims=s.Claims.Values.OrderByDescending(x=>x.ClaimedAt).Take(100).Select(c=>new{c.Id,c.OrderNumber,c.Target,c.State,c.Claimed,c.Delivered,c.Price,c.Earnings,c.PaymentStatus,c.Paid,c.Review,localPending=_lossOrders.FirstOrDefault(o=>o.SourceService=="FFScouter"&&o.RemoteProfileId==CurrentProfileId&&o.RemoteClaimId==c.Id)?.VisiblePending??0,c.ExpiresAt,c.IdleDeadline,live=c.Live(DateTime.UtcNow),worker=FFWorkerView(CurrentProfileId,c.Id)}).ToList()};}
+ private object FFDashboard(){var s=FFFor(CurrentProfileId);return new{profileId=CurrentProfileId,configured=!string.IsNullOrEmpty(CredentialManager.LoadSellerKey(CurrentProfileId)),busy=_ffBusy.Contains(CurrentProfileId),releaseBusy=_ffReleaseBusy.Contains(CurrentProfileId),batchBusy=_ffBatchBusy,startBothBusy=_ffStartBothBusy,dualAccounts=_settings.Profiles.Select(p=>new{p.Id,p.Name,active=FFFor(p.Id).Claims.Values.Count(c=>c.Live(DateTime.UtcNow)),connected=!string.IsNullOrEmpty(CredentialManager.LoadSellerKey(p.Id))}).ToList(),activity=_ffActivity.GetValueOrDefault(CurrentProfileId),controlBusy=_ffControlBusy.Contains(CurrentProfileId),s.Player,s.Enabled,s.AutoRun,s.AutoFinish,s.SessionLimit,s.Cap,s.LastSync,s.Note,s.Pending,totals=FFSellerData.Totals(s),contracts=s.Contracts,claims=s.Claims.Values.OrderByDescending(x=>x.ClaimedAt).Take(100).Select(c=>new{c.Id,c.OrderNumber,c.Target,c.State,releaseRequested=s.ReleaseRequested.Contains(c.Id),c.Claimed,c.Delivered,c.Price,c.Earnings,c.PaymentStatus,c.Paid,c.Review,localPending=_lossOrders.FirstOrDefault(o=>o.SourceService=="FFScouter"&&o.RemoteProfileId==CurrentProfileId&&o.RemoteClaimId==c.Id)?.VisiblePending??0,c.ExpiresAt,c.IdleDeadline,live=c.Live(DateTime.UtcNow),worker=FFWorkerView(CurrentProfileId,c.Id)}).ToList()};}
  private void PushFF(bool keySaved=false){if(_modernDashboard?.CoreWebView2!=null)_modernDashboard.CoreWebView2.PostWebMessageAsJson(DashboardJson.Serialize(new{type="ffSeller",data=FFDashboard(),keySaved}));}
  private async Task<string> FFSellerKeyAsync(string profile){
   var s=FFFor(profile);var key=CredentialManager.LoadSellerKey(profile)??throw new InvalidOperationException("Connect this profile's FFScouter seller key first.");
@@ -59,7 +59,7 @@ public sealed partial class MainForm {
   var claimJson=await _ffSeller.Send(key,"losses/seller/claims");
   var contracts=FFSellerData.Contracts(contractJson);FFSellerData.MergeClaims(s,claimJson);s.Contracts=contracts.Contracts;s.Cap=contracts.Cap;s.LastSync=DateTime.UtcNow;
   if(s.Pending=="claim"&&s.Claims.Values.Any(c=>c.OrderNumber==s.PendingOrder&&!s.PendingKnownIds.Contains(c.Id)&&c.ClaimedAt>=new DateTimeOffset(s.PendingAt).ToUnixTimeSeconds()-5))s.Pending="";
-  if(s.Pending=="complete"&&s.Claims.TryGetValue(s.PendingClaim,out var complete)&&complete.State!="active")s.Pending="";
+  FFSellerData.ReconcilePending(s);
   s.Note="Seller data synchronized; older history retained locally.";SaveFF(profile);LinkFFOrders(profile);
   foreach(var worker in new[]{_lossWorkerA,_lossWorkerB}){
    if(worker==null||!_medicalSessions.TryGetValue(worker,out var med)||med.Leveling)continue;
@@ -78,7 +78,7 @@ public sealed partial class MainForm {
   using var doc=JsonDocument.Parse(await _ffSeller.Send(key,"losses/seller/orders/"+Uri.EscapeDataString(c.OrderNumber)));
   var matches=doc.RootElement.GetProperty("claims").EnumerateArray().Where(x=>FFSellerData.Number(x,"id")==c.Id).ToList();
   if(matches.Count!=1)throw new InvalidDataException("Order details did not identify this seller claim.");
-  var state=FFFor(profile);state.Claims[c.Id]=FFSellerData.Merge(matches[0],c);state.LastSync=DateTime.UtcNow;SaveFF(profile);LinkFFOrders(profile);
+  var state=FFFor(profile);state.Claims[c.Id]=FFSellerData.Merge(matches[0],c);FFSellerData.ReconcilePending(state);state.LastSync=DateTime.UtcNow;SaveFF(profile);LinkFFOrders(profile);
  }
  private Task<bool> FFBeforeClaimAsync(LossAutoCycleWorker worker,string orderId){
   var order=_lossOrders.FirstOrDefault(x=>x.Id==orderId);if(order==null||order.SourceService!="FFScouter")return Task.FromResult(true);
@@ -152,6 +152,8 @@ public sealed partial class MainForm {
  private async Task HandleFFAction(string action,JsonElement root){
   if(action=="ffState"){PushFF();return;}
   string profile=ReadWorkerString(root,"profileId");if(profile!=CurrentProfileId)throw new InvalidOperationException("Selected profile changed.");
+  if(action=="ffComplete"){await HandleFFRelease(profile,root.GetProperty("claimId").GetInt64());return;}
+  if(_ffReleaseBusy.Contains(profile)){FFFor(profile).Note="Release is queued or being verified. Wait for its result before changing this seller account.";PushFF();return;}
   if(action=="ffStartBoth"){await StartFFBoth();return;}
   if(action=="ffClaimBoth"){await ReserveFFBoth(root);return;}
   if(action is "ffPause" or "ffResume" or "ffStart"){await HandleFFControl(action,profile,root.GetProperty("claimId").GetInt64());return;}
@@ -210,18 +212,14 @@ public sealed partial class MainForm {
    }else{
     long id=root.GetProperty("claimId").GetInt64();var c=s.Claims.GetValueOrDefault(id)??throw new InvalidDataException("Claim not in this account's saved history.");
     if(action=="ffTarget"){await FFDetail(profile,c);c=s.Claims[id];if(c.Target<=0)throw new InvalidDataException("No Torn target ID available. Claim ID/order number are not attack targets.");await AddBrowserTabAsync(TornRoutes.Attack(c.Target));}
-    else if(action=="ffComplete"){
-     if(MessageBox.Show(this,"Mark claim "+id+" complete and release unused slots? This does not confirm payment.","FFScouter completion",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
-     foreach(var a in new[]{true,false}){var w=a?_lossWorkerA:_lossWorkerB;if(w!=null&&_medicalSessions.TryGetValue(w,out var med)&&_lossOrders.Any(o=>o.Id==med.Order&&o.RemoteProfileId==profile&&o.RemoteClaimId==id))await StopLossWorkerAsync(a);}
-     await FFMutation(profile,"complete",c.OrderNumber,0,id);await SyncFFCore(profile);
-    }
+
    }
   }catch(Exception ex){s.Note=ex is InvalidOperationException or InvalidDataException or FFSellerException?ex.Message:"Seller operation failed. Saved orders retained; refresh to reconcile before retrying.";SaveFF(profile);}
   finally{_ffBusy.Remove(profile);_ffActivity.Remove(profile);PushFF(keySaved);RefreshLossLedger();UpdateLossDashboardStatus();}
  }
  private async void TickFFSeller(){
   foreach(var p in _settings.Profiles.ToList()){
-   var s=FFFor(p.Id);if(!s.Enabled||_ffControlBusy.Contains(p.Id)||_ffBusy.Contains(p.Id)||_ffPollAt.GetValueOrDefault(p.Id)>DateTime.UtcNow)continue;
+   var s=FFFor(p.Id);if(!s.Enabled||_ffReleaseBusy.Contains(p.Id)||_ffControlBusy.Contains(p.Id)||_ffBusy.Contains(p.Id)||_ffPollAt.GetValueOrDefault(p.Id)>DateTime.UtcNow)continue;
    _ffPollAt[p.Id]=DateTime.UtcNow.AddSeconds(30);_ffBusy.Add(p.Id);
    try{
     await SyncFFCore(p.Id);

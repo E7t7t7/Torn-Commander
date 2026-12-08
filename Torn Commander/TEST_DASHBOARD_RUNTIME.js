@@ -424,3 +424,10 @@ context.renderCompanyTraining({companyId:17,day:'2026-11-21',planDay:'2026-11-21
 assert(nodes.ctGroupSummary.textContent.includes('30 of 30')&&nodes.ctGroupSummary.textContent.includes('2 confirmed'),'Multi-train totals count employees instead of trains');
 assert(nodes.ctPlan.innerHTML.includes('2 / 30 confirmed')&&nodes.ctChoose.disabled,'Partial receipts finished multi-train batch or freed pending balance');
 console.log('MULTI-TRAIN GUI PASSED: assigned/confirmed/pending quantities and reserved balance.');
+
+context.renderFF({...ffFixture,releaseBusy:true,busy:true,claims:[{...ffFixture.claims[0],releaseRequested:true}]});
+assert(nodes.ffSellerClaims.innerHTML.includes('Releasing / checking…'),'Queued release status missing');
+assert(!nodes.ffSellerClaims.innerHTML.includes('data-ff-action="ffStart"'),'Releasing claim still offers Start');
+context.renderFF({...ffFixture,pending:'complete',claims:[{...ffFixture.claims[0],releaseRequested:true}]});
+assert(nodes.ffSellerClaims.innerHTML.includes('Check release status'),'Uncertain release does not offer a status check');
+console.log('RELEASE UI PASSED: queued progress, old Start suppression and non-mutating uncertain-release check.');

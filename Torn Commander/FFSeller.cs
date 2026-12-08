@@ -21,6 +21,7 @@ public sealed class FFSellerState {
  public List<FFSellerContract> Contracts{get;set;}=new();public Dictionary<long,FFSellerClaim> Claims{get;set;}=new();
  public HashSet<long> PendingKnownIds{get;set;}=new();
  public HashSet<long> AutoHandled{get;set;}=new();
+ public HashSet<long> ReleaseRequested{get;set;}=new();
  public string Pending{get;set;}="";public string PendingOrder{get;set;}="";public long PendingClaim{get;set;}public DateTime PendingAt{get;set;}
 }
 public static class FFSellerData {
@@ -30,8 +31,11 @@ public static class FFSellerData {
  public static FFSellerClaim Merge(JsonElement row,FFSellerClaim? previous=null){
   var c=previous==null?new FFSellerClaim():JsonSerializer.Deserialize<FFSellerClaim>(JsonSerializer.Serialize(previous))!;
   long id=Number(row,"id",c.Id);if(id<=0||id>9007199254740991||c.Id>0&&id!=c.Id)throw new InvalidDataException("Claim identity changed.");
+  if(previous!=null&&Closed(previous.State)&&Text(row,"state")=="active")return c;
   c.Id=id;c.OrderNumber=Text(row,"order_number",c.OrderNumber);c.Target=Int(row,"target_player_id",c.Target);
-  c.TargetName=Text(row,"target_player_name",c.TargetName);c.State=Text(row,"state",c.State);
+  c.TargetName=Text(row,"target_player_name",c.TargetName);string nextState=Text(row,"state",c.State);
+  // A cached active summary must not resurrect a provider-confirmed closed claim.
+  if(!(nextState=="active"&&Closed(c.State)))c.State=nextState;
   c.Claimed=Int(row,"slots_claimed",c.Claimed);c.Delivered=Int(row,"slots_delivered",c.Delivered);
   if(row.TryGetProperty("earnings",out _))c.EarningsKnown=true;
   c.Price=Number(row,"price_per_loss",c.Price);c.Earnings=Number(row,"earnings",c.Earnings);
@@ -62,9 +66,11 @@ public static class FFSellerData {
   }
   state.Claims=updated; // Never delete history merely because the API's seven-day window moved.
  }
- public static bool CanExecute(LossOrder o,FFSellerState s,string profile,DateTime now)=>o.SourceService!="FFScouter"||(s.Pending==""&&o.RemoteProfileId==profile&&o.RemoteOwner==s.Player&&o.RemoteState=="active"&&!o.IsClosed&&o.RemoteDeadline>new DateTimeOffset(now).ToUnixTimeSeconds()&&o.RemoteObservedUtc>now.AddSeconds(-75));
+ public static bool Closed(string state)=>new[]{"settling","fulfilled","completed","complete","expired","cancelled","canceled","released"}.Contains(state,StringComparer.OrdinalIgnoreCase);
+ public static bool ReconcilePending(FFSellerState s){if(s.Pending=="complete"&&s.Claims.TryGetValue(s.PendingClaim,out var c)&&Closed(c.State)){s.Pending="";return true;}return false;}
+ public static bool CanExecute(LossOrder o,FFSellerState s,string profile,DateTime now)=>o.SourceService!="FFScouter"||(s.Pending==""&&!s.ReleaseRequested.Contains(o.RemoteClaimId)&&o.RemoteProfileId==profile&&o.RemoteOwner==s.Player&&o.RemoteState=="active"&&!o.IsClosed&&o.RemoteDeadline>new DateTimeOffset(now).ToUnixTimeSeconds()&&o.RemoteObservedUtc>now.AddSeconds(-75));
  public static bool CanContinue(LossOrder o,FFSellerState s,string profile,DateTime now)=>
-  s.Pending==""&&o.SourceService=="FFScouter"&&o.RemoteProfileId==profile&&o.RemoteOwner==s.Player&&o.RemoteState=="active"&&!o.IsClosed&&o.RemoteDeadline>new DateTimeOffset(now).ToUnixTimeSeconds()&&o.Remaining>0&&
+  s.Pending==""&&!s.ReleaseRequested.Contains(o.RemoteClaimId)&&o.SourceService=="FFScouter"&&o.RemoteProfileId==profile&&o.RemoteOwner==s.Player&&o.RemoteState=="active"&&!o.IsClosed&&o.RemoteDeadline>new DateTimeOffset(now).ToUnixTimeSeconds()&&o.Remaining>0&&
   o.CommitReceipts.All(x=>(x.AttackId>0||x.VisibleOnly)&&x.ProfileId==profile);
  public static int ReconcileVisible(LossOrder order,FFSellerClaim claim){
   if(order.RemoteClaimId>0&&order.RemoteClaimId!=claim.Id)throw new InvalidDataException("Provider hit list belongs to another claim.");
@@ -76,7 +82,7 @@ public static class FFSellerData {
    if(matches.Count!=1)continue;receipt.AttackId=matches[0];receipt.VisibleOnly=false;used.Add(matches[0]);count++;
   }return count;
  }
- public static FFSellerClaim? AutoCandidate(FFSellerState s,DateTime now)=>s.Enabled&&s.AutoRun&&s.ArmedAt!=default&&s.Pending==""?s.Claims.Values.FirstOrDefault(c=>c.Live(now)&&c.ClaimedAt>=new DateTimeOffset(s.ArmedAt).ToUnixTimeSeconds()&&!s.AutoHandled.Contains(c.Id)):null;
+ public static FFSellerClaim? AutoCandidate(FFSellerState s,DateTime now)=>s.Enabled&&s.AutoRun&&s.ArmedAt!=default&&s.Pending==""?s.Claims.Values.FirstOrDefault(c=>c.Live(now)&&!s.ReleaseRequested.Contains(c.Id)&&c.ClaimedAt>=new DateTimeOffset(s.ArmedAt).ToUnixTimeSeconds()&&!s.AutoHandled.Contains(c.Id)):null;
  public static void VerifyOwner(int seller,int torn){if(seller<=0||seller!=torn)throw new InvalidDataException("Seller key belongs to another account.");}
  public static bool MigrateLimit(FFSellerState s){
   if(s.LimitCustomized.HasValue)return false;
@@ -155,14 +161,16 @@ public static class FFSellerOperations {
   persist(); // If this fails, no POST is sent.
   try{
    var json=await send(type=="claim"?"losses/seller/claim":"losses/seller/claims/"+claimId+"/complete",type=="claim"?new{order_number=order,slots=count}:(object)new{});
-   using var doc=JsonDocument.Parse(json);var row=doc.RootElement.GetProperty("claim");
+   using var doc=JsonDocument.Parse(json);
+   if(type=="complete"&&(!doc.RootElement.TryGetProperty("claim",out var possible)||possible.ValueKind!=JsonValueKind.Object)){persist();return;} // A bare acknowledgement is not proof the claim ended.
+   var row=doc.RootElement.GetProperty("claim");
    long id=FFSellerData.Number(row,"id");if(type=="complete"&&id!=claimId)throw new InvalidDataException("Completion returned another claim ID.");
    var merged=FFSellerData.Merge(row,s.Claims.GetValueOrDefault(id));
    if(type=="claim"){
     if(s.PendingKnownIds.Contains(id)||merged.Target<=0||merged.Claimed<=0||merged.Claimed>count||merged.OrderNumber!=order||merged.ExpiresAt<=DateTimeOffset.UtcNow.ToUnixTimeSeconds())throw new InvalidDataException("Reservation response incomplete. Refresh to reconcile; do not repeat it.");
     merged.State=merged.State==""?"active":merged.State;merged.ClaimedAt=merged.ClaimedAt>0?merged.ClaimedAt:new DateTimeOffset(s.PendingAt).ToUnixTimeSeconds();merged.Price=s.Contracts.First(x=>x.OrderNumber==order).Price;
    }
-   s.Claims[id]=merged;s.LastSync=DateTime.UtcNow;s.Pending="";
+   s.Claims[id]=merged;s.LastSync=DateTime.UtcNow;s.Pending=type=="complete"&&!FFSellerData.Closed(merged.State)?"complete":"";
    try{persist();}catch{s.Pending=type;throw;} // Remote success + local failure still blocks resubmission.
   }catch(FFSellerException ex)when(!ex.Uncertain){s.Pending="";persist();throw;}
  }

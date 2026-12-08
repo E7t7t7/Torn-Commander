@@ -178,6 +178,28 @@ LossAccounting.CommitVisible(rollbackMixed,"visible","main","A",now,now.AddSecon
 try{LossAccounting.Commit(rollbackMixed,"failed-official","main","A",()=>throw new IOException("fixture"),24681);}catch(IOException){}
 Check(rollbackMixed.TrackedTotal==3&&rollbackMixed.Remaining==1,"Official fallback save failure spent a local slot.");
 Console.WriteLine("MIXED RESULT PATH PASSED: occasional official fallback shares local batch quota and failed-save rollback.");
+
+// Manual release must survive restart, reduced acknowledgements and stale active feeds.
+var releaseState=new FFSellerState{Player=10,Cap=30,Claims=new(){[42]=original},Enabled=true,AutoRun=true,ArmedAt=now.AddHours(-1)};
+releaseState.ReleaseRequested.Add(42);
+var releaseOrder=new LossOrder{SourceService="FFScouter",RemoteProfileId="main",RemoteOwner=10,RemoteClaimId=42,RemoteState="active",RemoteDeadline=unix+900,RemoteObservedUtc=now,RequestedLosses=30};
+Check(!FFSellerData.CanExecute(releaseOrder,releaseState,"main",now)&&!FFSellerData.CanContinue(releaseOrder,releaseState,"main",now),"Release intent allowed another fight");
+Check(FFSellerData.AutoCandidate(releaseState,now)==null,"Released claim auto-restarted");
+var releasedRestart=JsonSerializer.Deserialize<FFSellerState>(JsonSerializer.Serialize(releaseState))!;Check(releasedRestart.ReleaseRequested.Contains(42),"Release block lost on restart");
+int releasePosts=0;
+await FFSellerOperations.Execute(releaseState,(route,body)=>{releasePosts++;return Task.FromResult("{\"success\":true}");},()=>{},"complete",original.OrderNumber,0,42);
+Check(releaseState.Pending=="complete"&&releasePosts==1,"Bare acknowledgement fabricated release");
+try{await FFSellerOperations.Execute(releaseState,(route,body)=>{releasePosts++;return Task.FromResult("{}");},()=>{},"complete",original.OrderNumber,0,42);throw new Exception("Uncertain release repeated");}catch(InvalidOperationException){}
+Check(releasePosts==1&&!FFSellerData.ReconcilePending(releaseState),"Unconfirmed active claim was unblocked");
+releaseState.Claims[42]=Row("""{"id":42,"state":"settling","slots_delivered":2,"earnings":700000}""",original);
+Check(FFSellerData.ReconcilePending(releaseState)&&releaseState.Pending=="","Targeted closed status did not resolve pending release");
+var stale=Row("""{"id":42,"state":"active","slots_delivered":0,"earnings":0}""",releaseState.Claims[42]);
+try{Row("""{"id":999,"state":"active"}""",releaseState.Claims[42]);throw new Exception("Closed claim accepted another ID");}catch(InvalidDataException){}
+Check(stale.State=="settling"&&stale.Delivered==2&&stale.Earnings==700000&&stale.Target==original.Target,"Stale active snapshot resurrected or erased a released claim");
+var stillActive=new FFSellerState{Claims=new(){[42]=original}};
+await FFSellerOperations.Execute(stillActive,(route,body)=>Task.FromResult("""{"claim":{"id":42,"state":"active"}}"""),()=>{},"complete",original.OrderNumber,0,42);
+Check(stillActive.Pending=="complete","Still-active completion response was marked released");
+Console.WriteLine("CLAIM RELEASE PASSED: persistent no-restart, bare acknowledgement, single uncertain POST, targeted reconciliation, stale-active immunity and delivered/earnings retention.");
 class Handler:HttpMessageHandler{
  public int Calls;public string Host="";public bool Bad;
  protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken ct){Calls++;Host=request.RequestUri!.Host;if(Bad)throw new HttpRequestException("synthetic timeout");return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent("{\"contracts\":[],\"max_claim_slots\":10}")});}

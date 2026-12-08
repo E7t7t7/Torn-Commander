@@ -1,3 +1,11 @@
+v0.6.119 — Reliable FFScouter release and contract switching
+- Release now queues visibly behind a background refresh instead of rejecting the click as busy. Repeated clicks cannot submit duplicate releases.
+- A persisted account/claim-specific release intent blocks that claim from starting, resuming or automatically restarting, including after an interrupted release or Commander restart.
+- Releasing does not depend indefinitely on a responsive worker browser. The provider request is sent once; uncertain/bare/still-active responses are reconciled through the specific order details, without blindly repeating the POST.
+- Confirmed closed claims cannot be resurrected by a stale active summary; saved deliveries, earnings and target identity survive that stale response. Payouts are never marked received by releasing a claim.
+- Added Releasing/checking progress and Check release status / Retry release controls. Another reservation remains blocked until the provider actually confirms the old claim ended. Existing explicit pending-request review remains available after an uncertain operation.
+- Tests: Release build, seller protocol/ownership/restart/idempotency/stale-state regressions, dashboard release-control tests, existing loss worker and accounting tests. No live claims were released or reserved for testing.
+
 v0.6.118 — Manual phone orders and bounded Blackjack token batches
 - Loss Desk: private account pairing with an independently hosted HTTPS relay. FFContractor can enter a manually joined external target/count/cash quote; encrypted orders import into the existing ledger and use the existing workers only while the PC account is explicitly armed. Arming resets on restart.
 - Durable order IDs and automatic-start guards prevent duplicate starts after retries/restarts. Owner checks and one-hour expiry apply before startup and every new fight. No Discord self-bot, Join/Leave action or fake FFScouter reservation.
