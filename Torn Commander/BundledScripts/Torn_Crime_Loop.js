@@ -15,7 +15,7 @@ function percent(e,name){
   if(l.toLowerCase().includes(name)){const v=Number(n.getAttribute('aria-valuenow'));if(n.hasAttribute('aria-valuenow')&&v>=0&&v<=100)values.push(v);else{const m=l.match(/(\d+(?:\.\d+)?)\s*%/);if(m)values.push(Number(m[1]));}}
  }
  for(const n of e.querySelectorAll('[class*="'+name+'"] [style*="width"],[class*="'+name+'"][style*="width"]')){const m=n.style.width.match(/^(\d+(?:\.\d+)?)%$/);if(m&&Number(m[1])<=100)values.push(Number(m[1]));}
- if(values.length)return name==='suspicion'?Math.max(...values):Math.min(...values);
+ if(values.length)return ['suspicion','heat','temperature'].includes(name)?Math.max(...values):Math.min(...values);
  const m=clean(e.textContent).match(new RegExp(name+'\\s*[:\\-]?\\s*(\\d+(?:\\.\\d+)?)\\s*%','i'));return m?Number(m[1]):null;
 }
 function read(crime,expected){

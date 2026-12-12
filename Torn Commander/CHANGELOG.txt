@@ -1,3 +1,7 @@
+v0.6.121 — Enforce cracking heat limit against the hottest component
+- When several native heat/temperature readings are visible, use the highest one for the configured stop threshold. A cool component cannot hide an overheated one.
+- Added a browser fixture with simultaneous 20% and 95% readings. Includes the cracking runner, full graffiti off switch and shared medical parsing fixes from v0.6.120.
+
 v0.6.120 — Graffiti off switch, cracking sessions and medical stock parsing
 - Crimes now has Turn graffiti helper OFF / ON controls with a visible saved state. OFF persists in managed script settings, cancels pending guided commands, removes the overlay and disables future injection. Current helper observers/timers stop; paint history remains saved. Script registration can be updated without reloading all game tabs.
 - Added Cracking to the existing bounded crime runner: prioritize enabled completed-password Crack controls (5 nerve), then started/new jobs with Brute force (7 nerve). New-job opt-in, nerve reserve/budget/action limit and readable heat threshold are supported. No character guessing, abandonment, component changes, purchases or overclocking.
