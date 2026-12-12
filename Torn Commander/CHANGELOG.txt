@@ -1,3 +1,11 @@
+v0.6.120 — Graffiti off switch, cracking sessions and medical stock parsing
+- Crimes now has Turn graffiti helper OFF / ON controls with a visible saved state. OFF persists in managed script settings, cancels pending guided commands, removes the overlay and disables future injection. Current helper observers/timers stop; paint history remains saved. Script registration can be updated without reloading all game tabs.
+- Added Cracking to the existing bounded crime runner: prioritize enabled completed-password Crack controls (5 nerve), then started/new jobs with Brute force (7 nerve). New-job opt-in, nerve reserve/budget/action limit and readable heat threshold are supported. No character guessing, abandonment, component changes, purchases or overclocking.
+- Cracking uses visible native controls and captured native receipts. Unsupported/hidden layouts and uncertain results pause rather than sending invented API requests or repeating a click. Jobs must expose their native action controls; collapsed unsupported layouts require opening in Torn first.
+- Fixed shared loss-worker parsing of inline medical quantity leaves, including adjacent quantity/Use text. A visible stack must not silently become quantity one. Conflicting visible quantities remain unverified.
+- Tests: Release build, crime planner including cracking costs/priority/new-job/heat/reserve cases, actual Edge local crime-control/receipt and graffiti-disable/re-enable fixtures, existing dashboard and shared loss-loop regressions. Mobile companion additionally exercises the actual generated host/worker through two fights, repeated Pillow hits, two medical recoveries and document replacements, with synthetic pages/API only.
+- No live nerve, energy or medical items consumed for validation. Live Torn/PDA layouts still need user confirmation; mobile fixes ship separately in FFContractor v0.9.11.
+
 v0.6.119 — Reliable FFScouter release and contract switching
 - Release now queues visibly behind a background refresh instead of rejecting the click as busy. Repeated clicks cannot submit duplicate releases.
 - A persisted account/claim-specific release intent blocks that claim from starting, resuming or automatically restarting, including after an interrupted release or Commander restart.

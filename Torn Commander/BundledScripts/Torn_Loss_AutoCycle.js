@@ -292,6 +292,10 @@
   }
   function medicalCount(id){
     const row=medicalRow(id);if(!row)return null;
+    // Inline quantity spans can touch the Use label in innerText ("x10Use").
+    // Read the item's own visible quantity leaf before flattening the whole row.
+    const quantities=new Set(Array.from(row.querySelectorAll('span,strong,b,div')).filter(n=>visible(n)&&!n.children?.length).map(n=>clean(n.textContent).match(/^[x×]\s*(\d+)$/i)).filter(Boolean).map(m=>Number(m[1])));
+    if(quantities.size===1)return [...quantities][0];if(quantities.size>1)return null;
     const text=clean(row.innerText||row.textContent).replace(/\s*:\s*/g,':'),name=medicalNames[id].replace(/\s*:\s*/g,':').replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
     const m=text.match(new RegExp('(?:^|\\s)[x×]\\s*(\\d+)\\s*'+name+'(?=\\s|$)','i'))||text.match(new RegExp(name+'\\s*[x×]\\s*(\\d+)\\b','i'));
     if(m)return Number(m[1]);

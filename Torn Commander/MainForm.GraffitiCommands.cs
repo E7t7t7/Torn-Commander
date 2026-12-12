@@ -3,6 +3,26 @@ namespace TornCommander;
 
 public sealed partial class MainForm
 {
+    private async Task SetGraffitiEnabledAsync(bool enabled){
+        const string file="Torn_Graffiti_Paint_Helper.user.js";
+        if(!enabled)await CancelPendingGraffitiAsync();
+        _settings.EnabledScripts.RemoveAll(x=>x.Equals(file,StringComparison.OrdinalIgnoreCase));
+        if(enabled)_settings.EnabledScripts.Add(file);
+        Storage.SaveSettings(_settings);RefreshScriptsList();
+        foreach(var tab in _browserTabObjects.ToList()){
+            try{
+                await tab.ApplyUserscriptsAsync(false);
+                await tab.ExecuteScriptAsync("window.__TornCommanderGraffiti?.setEnabled?.("+(enabled?"true":"false")+")");
+                if(!enabled)await tab.ExecuteScriptAsync("window.__TornCommanderGraffiti?.setOverlayVisible?.(false);document.getElementById('tc-graffiti-paint-helper')?.remove()");
+                else if(tab.WebView.Source is { } u&&u.Scheme=="https"&&TornRoutes.IsTornHost(u.Host)&&u.Query.Contains("sid=crimes")){
+                    await tab.ExecuteScriptAsync(await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory,"BundledScripts",file)));
+                    await tab.ExecuteScriptAsync("window.__TornCommanderGraffiti?.setOverlayVisible?.(true)");
+                }
+            }catch{FlashStatus("Helper setting saved. A closed/loading tab will apply it on its next page load.");}
+        }
+        _lastGraffitiActionStatus=enabled?"Graffiti helper enabled.":"Graffiti helper OFF. Paint overlay and guided sprays disabled. Your paint history is kept.";
+        UpdateModernDashboard();
+    }
     private async Task SetPaintOverlayAsync(bool show){
         var tab=Active();var uri=tab?.WebView.Source;
         if(tab==null||uri==null||uri.Scheme!="https"||!TornRoutes.IsTornHost(uri.Host)){FlashStatus("Open Torn in the game browser before changing its paint overlay.");return;}

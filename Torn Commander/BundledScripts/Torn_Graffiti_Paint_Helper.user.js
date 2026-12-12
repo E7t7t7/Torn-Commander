@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Torn Commander - Graffiti Paint Helper
 // @namespace    torn.commander
-// @version      1.7.1
+// @version      1.8.0
 // @description  Shows paint charge percentages and supports Torn Commander guided one-action Graffiti setup/submission when the user explicitly presses the guide button.
 // @match        https://www.torn.com/page.php?sid=crimes*
 // @match        https://www.torn.com/loader.php?sid=crimes*
@@ -22,6 +22,7 @@
     const STORE_KEY = 'tcGraffitiPaintStateV1';
     const POS_KEY = 'tcGraffitiPaintHelperPositionV1';
     const VISIBILITY_KEY = 'tcGraffitiPaintOverlayHiddenV1';
+    let helperEnabled=true,scanTimer=null;
     let overlayHidden=false;
     try{overlayHidden=localStorage.getItem(VISIBILITY_KEY)==='1';}catch{}
     function setOverlayVisible(show){
@@ -244,7 +245,7 @@
                 try {
                     const clone = response.clone();
                     clone.text().then(t => {
-                        if (/paint|graffiti|856|857|858|859|860|861|862|863/i.test(t)) {
+                        if (helperEnabled && /paint|graffiti|856|857|858|859|860|861|862|863/i.test(t)) {
                             try { inspectPayload(JSON.parse(t), 'fetch-json'); }
                             catch { inspectPayload(t, 'fetch-text'); }
                             render();
@@ -266,7 +267,7 @@
                 this.addEventListener('load', function() {
                     try {
                         const t = typeof this.responseText === 'string' ? this.responseText : '';
-                        if (/paint|graffiti|856|857|858|859|860|861|862|863/i.test(t)) {
+                        if (helperEnabled && /paint|graffiti|856|857|858|859|860|861|862|863/i.test(t)) {
                             try { inspectPayload(JSON.parse(t), 'xhr-json'); }
                             catch { inspectPayload(t, 'xhr-text'); }
                             render();
@@ -325,7 +326,7 @@
     }
 
     function render() {
-        if (overlayHidden || !isGraffitiPage()) {
+        if (!helperEnabled || overlayHidden || !isGraffitiPage()) {
             const old = document.getElementById('tc-graffiti-paint-helper');
             if (old) old.style.display = 'none';
             if(dirty){saveState();dirty=false;}
@@ -417,7 +418,7 @@
                 selected:isSelectedElement(el)
             }));
         return {
-            helperVersion:'1.7.1', route:location.pathname + location.search + location.hash,
+            helperVersion:'1.8.0', route:location.pathname + location.search + location.hash,
             selectionStatus:lastGuideStatus, actionState:lastGuideResult,
             graffitiRoute:/#\/?graffiti(?:$|[/?])/i.test(location.hash || ''),
             districtCandidateCount:findGuideCandidates('Residential District','target').length,
@@ -442,6 +443,7 @@
     }
 
     function scanAll(force = false) {
+        if(!helperEnabled)return;
         const now = Date.now();
         if (!force && now - lastScan < 650) return;
         lastScan = now;
@@ -839,6 +841,7 @@
     // Return an immediate acknowledgement, then expose a plain result by command ID.
     const guideJobs = new Map();
     function startGuideAction(id, target, paint, runOnce) {
+        if(!helperEnabled)return {started:false,reason:"Graffiti helper is disabled"};
         if (!/^[a-zA-Z0-9_-]{1,64}$/.test(id || '')) return {started:false,reason:'Invalid command ID'};
         if (guideJobs.has(id)) return {started:false,reason:'Command ID already used; no retry'};
         if (guideBusy) return {started:false,reason:'Another command is still running'};
@@ -848,7 +851,7 @@
         }
         const job = {done:false,cancelled:false,result:null,deadline:Date.now()+25000};
         guideJobs.set(id,job);
-        const allowed = () => !job.cancelled && Date.now() <= job.deadline && isGraffitiPage();
+        const allowed = () => helperEnabled && !job.cancelled && Date.now() <= job.deadline && isGraffitiPage();
         runGuideAction(target,paint,!!runOnce,allowed).then(result => {
             job.result=result; job.done=true;
         }, error => {
@@ -867,7 +870,13 @@
     }
 
     window.__TornCommanderGraffiti = {
-        version: '1.7.1',
+        version: '1.8.0',
+        setEnabled:enabled=>{
+            helperEnabled=!!enabled;
+            if(!helperEnabled){observer.disconnect();clearInterval(scanTimer);scanTimer=null;for(const job of guideJobs.values())job.cancelled=true;document.getElementById('tc-graffiti-paint-helper')?.remove();}
+            else{start();}return {enabled:helperEnabled};
+        },
+        enabled:()=>helperEnabled,
         state,
         setOverlayVisible,
         overlayVisible:()=>!overlayHidden,
@@ -893,9 +902,10 @@
         scanAll(false);
     });
     const start = () => {
+        if(!helperEnabled)return;
         if (!document.body) return setTimeout(start, 100);
         observer.observe(document.body, {subtree:true, childList:true, attributes:true, attributeFilter:['class','aria-selected','aria-checked','title','aria-label']});
-        setInterval(() => scanAll(false), 1800);
+        if(!scanTimer)scanTimer=setInterval(() => scanAll(false), 1800);
         scanAll(true);
     };
     start();

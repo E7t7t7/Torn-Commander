@@ -7,24 +7,27 @@ public sealed class CrimeLoopOptions {
  public int Confidence {get;set;}=70;
  public int Interest {get;set;}=60;
  public int Suspicion {get;set;}=50;
+ public bool NewCrackingJobs{get;set;}=true;
+ public int HeatLimit{get;set;}=90;
  public int Reserve {get;set;}
  public int NerveBudget {get;set;}=100;
  public int ActionLimit {get;set;}=30;
  public void Validate(){
-  if(Crime is not ("burglary" or "hustling")||Goal is not ("skill" or "money")||
+  if(Crime is not ("burglary" or "hustling" or "cracking")||Goal is not ("skill" or "money")||
    Game is not ("Cornhole" or "Snail Racing" or "Find the Lady" or "Shell Game")||
    Confidence is <0 or >100||Interest is <0 or >100||Suspicion is <0 or >100||
-   Reserve is <0 or >10000||NerveBudget is <1 or >2000||ActionLimit is <1 or >200)
+   HeatLimit is <1 or >100||Reserve is <0 or >10000||NerveBudget is <1 or >2000||ActionLimit is <1 or >200)
    throw new InvalidDataException("Check the crime, thresholds, nerve budget and action limit.");
  }
 }
 public sealed class CrimeChoice {
  public string Key{get;set;}="";public string Action{get;set;}="";public string Target{get;set;}="";
  public int Cost{get;set;}public int? Confidence{get;set;}public int? Interest{get;set;}public int? Suspicion{get;set;}
+ public int? Known{get;set;}public int? Length{get;set;}public bool Started{get;set;}
  public bool Dangerous{get;set;}
 }
 public sealed class CrimeReading {
- public bool Ok{get;set;}public string Note{get;set;}="";public int Owner{get;set;}public string Crime{get;set;}="";
+ public bool Ok{get;set;}public string Note{get;set;}="";public int Owner{get;set;}public string Crime{get;set;}="";public int? Heat{get;set;}
  public List<CrimeChoice> Choices{get;set;}=new();
 }
 public sealed class CrimeReceipt {
@@ -50,6 +53,12 @@ public static class CrimeLoopPlanner {
   if(!board.Ok||board.Crime!=options.Crime||done>=options.ActionLimit)return null;
   var choices=board.Choices.Where(c=>!c.Dangerous&&c.Cost>0&&
    c.Cost<=options.NerveBudget-spent&&c.Cost<=nerve-options.Reserve).ToList();
+  if(options.Crime=="cracking"){
+   if(board.Heat>=options.HeatLimit)return null;
+   choices=choices.Where(c=>(options.NewCrackingJobs||c.Started)&&(c.Action=="brute-force"&&c.Cost==7||c.Action=="crack"&&c.Cost==5)).ToList();
+   if(choices.Any(c=>c.Action=="crack"))choices=choices.Where(c=>c.Action=="crack").ToList();
+   return choices.OrderByDescending(c=>c.Started).ThenBy(c=>c.Length.HasValue&&c.Known.HasValue?c.Length-c.Known:int.MaxValue).ThenBy(c=>c.Key,StringComparer.Ordinal).FirstOrDefault();
+  }
   if(options.Crime=="burglary"){
    choices=choices.Where(c=>c.Action=="burglarize"?c.Confidence>=options.Confidence:
     c.Action=="case"?c.Confidence.HasValue&&c.Confidence<options.Confidence:c.Action=="scout").ToList();

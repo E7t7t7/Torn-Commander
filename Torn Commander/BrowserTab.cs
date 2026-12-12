@@ -241,7 +241,7 @@ internal sealed class BrowserTab : IDisposable
             _locationChanged(url);
     }
 
-    public async Task ApplyUserscriptsAsync()
+    public async Task ApplyUserscriptsAsync(bool reload = true)
     {
         if (_disposed || WebView.CoreWebView2 is null) return;
         await _scriptGate.WaitAsync();
@@ -251,7 +251,7 @@ internal sealed class BrowserTab : IDisposable
             foreach (var id in _scriptRegistrations) WebView.CoreWebView2.RemoveScriptToExecuteOnDocumentCreated(id);
             _scriptRegistrations.Clear();
             await InjectLocalScriptsAsync();
-            WebView.Reload();
+            if(reload) WebView.Reload();
         }
         finally { _scriptGate.Release(); }
     }

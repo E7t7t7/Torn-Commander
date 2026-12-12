@@ -11,10 +11,10 @@ public sealed partial class MainForm {
  private void SaveCrime(string profile,CrimeLoopJournal j){IntelStore.Save(profile,"crime-loop",j);UpdateModernDashboard();}
  private object CrimeLoopDashboard(){
   var j=CrimeJournal(CurrentProfileId);var rows=j.History.Where(x=>x.Crime==j.Options.Crime).ToList();
-  return new{profileId=CurrentProfileId,busy=_crimeLoopBusy,state=j.State,note=j.Note,options=j.Options,pending=j.Pending.Length>0,
+  return new{profileId=CurrentProfileId,busy=_crimeLoopBusy,state=j.State,note=j.Note,options=j.Options,heat=_crimeLoopProfile==CurrentProfileId?_crimeLoopReading?.Heat:null,pending=j.Pending.Length>0,
    actions=j.SessionActions,nerveSpent=j.SessionNerve,nerve=j.AvailableNerve,cash=rows.Sum(x=>x.Cash),
    rows=rows.TakeLast(20).Reverse(),
-   evidence="Recommendations rank this account's recent observed skill gain or cash rewards per nerve after three samples. With no history: closest ready burglary target, or gather/demo/win at your thresholds. Cash excludes unpriced loot and is not net profit; confidence is not an exact success chance."};
+   evidence="Recommendations rank this account's recent observed skill gain or cash rewards per nerve after three samples. With no history: closest ready burglary target, or gather/demo/win at your thresholds. Cracking prioritizes completed passwords, then started jobs; it does not guess characters or claim guaranteed profits. Cash excludes unpriced loot and is not net profit; confidence is not an exact success chance."};
  }
  private async Task<T> CrimeJs<T>(BrowserTab tab,string expression){
   var raw=await tab.ExecuteScriptAsync(expression);
