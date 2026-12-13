@@ -1,7 +1,7 @@
 // Native visible controls only. Passive receipts; never constructs crime requests.
 (()=>{
 'use strict';
-if(window.__tcCrimeLoop?.version===4)return true;
+if(window.__tcCrimeLoop?.version===5)return true;
 const clean=x=>String(x||'').replace(/\s+/g,' ').trim(),visible=e=>!!e&&e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden',
 label=e=>clean(e.getAttribute('aria-label')||e.textContent||e.value);
 const jobs=new Map();let active=null,selfName="";
@@ -64,8 +64,8 @@ function percent(e,name){
 function read(crime,expected,name){
  if(name!==undefined)selfName=clean(name);
  const account=identity(),fail=note=>({ok:false,note,owner:account.owner||0,crime,choices:[]});
- if(!valid(crime))return fail(document.hidden?'The game tab is hidden. Select the game tab and retry.':'Open '+crime+' in this accountÃ¢â‚¬â„¢s game browser, wait for Torn to load, then Scan controls.');
- if(!account.owner)return fail('Logged-in account could not be identified ('+account.strategy+'). Wait for TornÃ¢â‚¬â„¢s Name row to load and scan again.');
+ if(!valid(crime))return fail(document.hidden?'The game tab is hidden. Select the game tab and retry.':'Open '+crime+' in this accountÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢s game browser, wait for Torn to load, then Scan controls.');
+ if(!account.owner)return fail('Logged-in account could not be identified ('+account.strategy+'). Wait for TornÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢s Name row to load and scan again.');
  if(account.owner!==expected)return fail('Wrong game account: Torn shows '+account.owner+'; the selected profile expects '+expected+'. Switch the game account before running.');
  const root=document.querySelector('.crime-root')||document.querySelector('#react-root');if(!root||root.querySelector('[class*="loader___"]'))return {ok:false,note:'Crime page is still loading.',choices:[]};
  if(crime==='cracking'){const missing=clean(root.textContent).match(/(?:Personal Computer or Laptop|Introduction to Computing(?: module)?) required/gi);if(missing?.length)return fail('Cracking is unavailable on this account: '+[...new Set(missing)].join('; ')+'. Complete these prerequisites in Torn first.');}
@@ -89,11 +89,10 @@ function read(crime,expected,name){
  for(const b of controls(root)){
   const action=Object.keys(actions).find(k=>actions[k].test(label(b)));if(!action)continue;
   let card=b.parentElement;while(card&&card!==root&&!card.querySelector('h2,h3,h4,[class*="title"],[class*="name"]'))card=card.parentElement;
-  if((!card||card===root)&&action==='gather'){card=b.parentElement;}
+  if((!card||card===root)&&['gather','scout'].includes(action)){card=b.parentElement;}
   if(!card||card===root)continue;
-  const head=card.querySelector('h2,h3,h4,[class*="title"],[class*="name"]'),target=action==='gather'?'Audience':clean(head?.textContent);
+  const head=card.querySelector('h2,h3,h4,[class*="title"],[class*="name"]'),target=action==='gather'?'Audience':action==='scout'?'Scout for targets':clean(head?.textContent);
   if(!target||target.length>120)continue;
-  if(action==='scout'&&!/^(?:residential|commercial|industrial)(?: targets?)?$/i.test(target))continue;
   const confidence=/all clear/i.test(clean(card.textContent))?100:percent(card,'confidence');
   const key=action+'|'+target;if(elements.has(key))return {ok:false,note:'Duplicate target controls are ambiguous. Open one target/game before scanning.',choices:[]};
   const c={key,action,target,cost:action==='scout'?3:action==='burglarize'?6:action==='gather'?4:2,confidence,interest:percent(card,'interest')??percent(root,'interest'),suspicion:percent(card,'suspicion')??percent(root,'suspicion'),dangerous:/too dangerous|temporarily unavailable/i.test(clean(card.textContent))};
@@ -116,7 +115,7 @@ const original=window.fetch;window.fetch=function(...args){const url=args[0]?.ur
 const open=XMLHttpRequest.prototype.open,send=XMLHttpRequest.prototype.send;
 XMLHttpRequest.prototype.open=function(method,url,...rest){this.__tcCrimeUrl=url;return open.call(this,method,url,...rest);};
 XMLHttpRequest.prototype.send=function(...args){const token=active,url=this.__tcCrimeUrl;if(token&&attempt(url))this.addEventListener('load',()=>{try{receipt(this.responseURL||url,this.responseType==='json'?this.response:JSON.parse(this.responseText),token);}catch{}},{once:true});return send.apply(this,args);};
-window.__tcCrimeLoop={version:4,read:(crime,expected,name)=>{const r=read(crime,expected,name);delete r.elements;return r;},start:(token,crime,expected,key,name)=>{
+window.__tcCrimeLoop={version:5,read:(crime,expected,name)=>{const r=read(crime,expected,name);delete r.elements;return r;},start:(token,crime,expected,key,name)=>{
  if(jobs.has(token))return {ok:true,dispatched:true,note:'Already dispatched; no duplicate click.'};
  if(active)return {ok:false,note:'Previous action is still awaiting its result.'};
  const r=read(crime,expected,name),b=r.elements?.get(key);if(!r.ok||!b)return {ok:false,note:r.note||'The planned control changed.'};

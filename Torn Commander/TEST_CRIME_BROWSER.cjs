@@ -31,6 +31,8 @@ assert((await crack.evaluate(()=>__tcCrimeLoop.read('cracking',123,'Fixture'))).
 assert(!(await crack.evaluate(()=>__tcCrimeLoop.read('cracking',456,'Other'))).ok,'Expected ID overrode actual Name row');
 await crack.evaluate(()=>document.querySelector('#react-root').innerHTML='<h2>Cracking</h2><p>Personal Computer or Laptop required</p><p>Introduction to Computing module required</p>');
 assert((await crack.evaluate(()=>__tcCrimeLoop.read('cracking',123,'Fixture'))).note.includes('prerequisites'),'Missing prerequisites not explained');
+await crack.evaluate(()=>{document.querySelector('#react-root').innerHTML='<div>Scout for targets <select><option>Any Residential</option></select><button aria-label="Scout, 3 nerve">SCOUT</button></div>';location.hash='#/burglary';});
+const scouting=await crack.evaluate(()=>__tcCrimeLoop.read('burglary',123,'Fixture'));assert(scouting.ok&&scouting.choices.length===1&&scouting.choices[0].action==='scout'&&scouting.choices[0].cost===3,'Actual heading-free Scout for targets row was excluded');
 const ui=await browser.newPage({viewport:{width:900,height:950}}),errors=[];ui.on('pageerror',e=>errors.push(e.message));await ui.route('**/*',r=>r.abort());
 const source=fs.readFileSync('Torn Commander/MainForm.ModernDashboard.cs','utf8'),coach=fs.readFileSync('Torn Commander/CasinoCoachScript.cs','utf8').split('"""')[1];
 await ui.setContent(source.slice(source.indexOf('<!doctype html>'),source.indexOf('<script>')));

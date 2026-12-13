@@ -1,3 +1,9 @@
+v0.6.125 — Burglary scouting row
+- Recognize the native Scout for targets row without requiring a Residential/Commercial/Industrial job heading.
+- Preserve Torn-selected scouting category and native 3-nerve button; no category changes or hidden requests.
+- Added heading-free scouting fixture matching the inspected live page. Browser regression tests passed.
+- Live crime execution remains unverified: Windows capture/input failed while changing the crime selector. No nerve consumed.
+
 v0.6.124 — Gather and Case native controls
 - Accept comma-separated native accessible labels throughout burglary and hustling, including Gather, 4 nerve and Case, 2 nerve.
 - Gather no longer requires an unrelated job heading; its target is the audience.
