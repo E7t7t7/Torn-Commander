@@ -1,3 +1,9 @@
+v0.6.124 — Gather and Case native controls
+- Accept comma-separated native accessible labels throughout burglary and hustling, including Gather, 4 nerve and Case, 2 nerve.
+- Gather no longer requires an unrelated job heading; its target is the audience.
+- Regression fixtures reproduce native comma-separated action labels and heading-free Gather.
+- Live inspection confirmed Gather label. Live nerve testing was blocked by Windows capture/input geometry failure; no nerve spent in this test.
+
 v0.6.123 — Live-tested cracking controls
 - Accept Torn native accessible action labels Brute force, 7 nerve and Crack, 5 nerve.
 - Regression fixtures now reproduce the native comma-separated aria-labels.
