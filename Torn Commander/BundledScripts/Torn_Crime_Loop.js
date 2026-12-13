@@ -64,8 +64,8 @@ function percent(e,name){
 function read(crime,expected,name){
  if(name!==undefined)selfName=clean(name);
  const account=identity(),fail=note=>({ok:false,note,owner:account.owner||0,crime,choices:[]});
- if(!valid(crime))return fail(document.hidden?'The game tab is hidden. Select the game tab and retry.':'Open '+crime+' in this account’s game browser, wait for Torn to load, then Scan controls.');
- if(!account.owner)return fail('Logged-in account could not be identified ('+account.strategy+'). Wait for Torn’s Name row to load and scan again.');
+ if(!valid(crime))return fail(document.hidden?'The game tab is hidden. Select the game tab and retry.':'Open '+crime+' in this accountâ€™s game browser, wait for Torn to load, then Scan controls.');
+ if(!account.owner)return fail('Logged-in account could not be identified ('+account.strategy+'). Wait for Tornâ€™s Name row to load and scan again.');
  if(account.owner!==expected)return fail('Wrong game account: Torn shows '+account.owner+'; the selected profile expects '+expected+'. Switch the game account before running.');
  const root=document.querySelector('.crime-root')||document.querySelector('#react-root');if(!root||root.querySelector('[class*="loader___"]'))return {ok:false,note:'Crime page is still loading.',choices:[]};
  if(crime==='cracking'){const missing=clean(root.textContent).match(/(?:Personal Computer or Laptop|Introduction to Computing(?: module)?) required/gi);if(missing?.length)return fail('Cracking is unavailable on this account: '+[...new Set(missing)].join('; ')+'. Complete these prerequisites in Torn first.');}
@@ -74,7 +74,7 @@ function read(crime,expected,name){
   const choices=[],elements=new Map(),cards=new Map();
   const heat=percent(root,'heat')??percent(root,'temperature');
   for(const b of controls(root)){
-   const text=label(b),action=/^brute[ -]?force(?:\s*\(?7\)?\s*(?:nerve)?)?$/i.test(text)?'brute-force':/^crack(?:\s*\(?5\)?\s*(?:nerve)?)?$/i.test(text)?'crack':null;if(!action)continue;
+   const text=label(b),action=/^brute[ -]?force(?:\s*,?\s*\(?7\)?\s*(?:nerve)?)?$/i.test(text)?'brute-force':/^crack(?:\s*,?\s*\(?5\)?\s*(?:nerve)?)?$/i.test(text)?'crack':null;if(!action)continue;
    let card=b.parentElement;while(card&&card!==root&&!card.querySelector('h2,h3,h4,[class*="title"],[class*="name"]'))card=card.parentElement;
    if(!card||card===root)continue;const head=card.querySelector('h2,h3,h4,[class*="title"],[class*="name"]'),name=clean(head?.textContent);if(!name||name.length>120)continue;
    if(!cards.has(card))cards.set(card,cards.size+1);const id=card.getAttribute('data-job-id')||card.getAttribute('data-id')||String(cards.get(card)),target=name+' #'+id;

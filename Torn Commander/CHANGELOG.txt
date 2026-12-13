@@ -1,3 +1,9 @@
+v0.6.123 — Live-tested cracking controls
+- Accept Torn native accessible action labels Brute force, 7 nerve and Crack, 5 nerve.
+- Regression fixtures now reproduce the native comma-separated aria-labels.
+- Live authorized FtoPayRespects test: 7 verified actions, 47 nerve used, $19,100 recorded cash, stopped with 3 nerve remaining. The test used the corrected bundled script in the existing running application.
+- Offline browser regression tests passed.
+
 v0.6.122 — Crime page recognition
 - Reuse responsive Name/profile identity detection, excluding chat links; reject conflicting or wrong accounts.
 - Pass the API-verified player name to the crime runner and recognize Torn react-root crime pages.
