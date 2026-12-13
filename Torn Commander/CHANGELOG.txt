@@ -1,3 +1,9 @@
+v0.6.122 — Crime page recognition
+- Reuse responsive Name/profile identity detection, excluding chat links; reject conflicting or wrong accounts.
+- Pass the API-verified player name to the crime runner and recognize Torn react-root crime pages.
+- Explain missing cracking computer/education prerequisites separately from account and page errors.
+- Validated: Release build; offline browser fixtures for native controls, receipts, duplicate prevention, responsive Name rows, prerequisites and wrong-account rejection. No live nerve spent; eligible live cracking jobs remain unverified.
+
 v0.6.121 — Enforce cracking heat limit against the hottest component
 - When several native heat/temperature readings are visible, use the highest one for the configured stop threshold. A cool component cannot hide an overheated one.
 - Added a browser fixture with simultaneous 20% and 95% readings. Includes the cracking runner, full graffiti off switch and shared medical parsing fixes from v0.6.120.

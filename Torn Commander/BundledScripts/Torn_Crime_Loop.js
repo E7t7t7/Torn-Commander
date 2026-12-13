@@ -1,12 +1,55 @@
 // Native visible controls only. Passive receipts; never constructs crime requests.
 (()=>{
 'use strict';
-if(window.__tcCrimeLoop?.version===2)return true;
+if(window.__tcCrimeLoop?.version===3)return true;
 const clean=x=>String(x||'').replace(/\s+/g,' ').trim(),visible=e=>!!e&&e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden',
 label=e=>clean(e.getAttribute('aria-label')||e.textContent||e.value);
-const jobs=new Map();let active=null;
+const jobs=new Map();let active=null,selfName="";
 function valid(crime){const u=new URL(location.href);return u.protocol==='https:'&&['www.torn.com','torn.com'].includes(u.hostname)&&u.searchParams.get('sid')==='crimes'&&u.hash.toLowerCase().includes('/'+crime)&&!document.hidden&&!/just a moment|verify.*human|security check/i.test(document.title);}
-function owner(){const ids=new Set([...document.querySelectorAll('script[uid][name]')].map(e=>Number(e.getAttribute('uid'))).filter(x=>x>0));if(ids.size===1)return [...ids][0];const names=[...document.querySelectorAll('#sidebar [class*="name"] a[href*="profiles.php"],#sidebar a[aria-label="Your profile"]')];const own=new Set(names.map(e=>Number(new URL(e.href,location.href).searchParams.get('XID'))).filter(x=>x>0));return own.size===1?[...own][0]:0;}
+  const sameMedicalName=(text,name)=>clean(text).replace(/\s*:\s*/g,':').toLowerCase()===clean(name).replace(/\s*:\s*/g,':').toLowerCase();
+  function identity(){
+    const labeled=new Set(),sidebar=new Set(),named=new Set(),chatIds=new Set(),pageAccounts=new Set();
+    // Torn exposes the logged-in account on script[uid][name], also used by
+    // TornTools getUserDetails. This does not depend on incidental profile links.
+    for(const script of document.querySelectorAll('script[uid][name]')){
+      const uid=script.getAttribute('uid'),name=clean(script.getAttribute('name'));
+      if(!/^\d{1,9}$/.test(uid||'')||!name||name.length>100)continue;
+      const id=Number(uid);if(Number.isSafeInteger(id)&&id>0)pageAccounts.add(id);
+    }
+    const inChat=link=>{for(let node=link;node;node=node.parentElement){const id=node.getAttribute?.("id")||"";if(id.startsWith("chat_panel_button:")||id.startsWith("chat_panel:"))return true;}return false;};
+    const idOf=link=>{try{const u=new URL(link.getAttribute('href'),location.href);return u.protocol==='https:'&&(u.hostname==='www.torn.com'||u.hostname==='torn.com')?Number(u.searchParams.get('XID')):0;}catch{return 0;}};
+    // The responsive account Name link can expose its label through ARIA rather than textContent.
+    for(const link of document.querySelectorAll('a[href*="profiles.php"]')){
+      if(inChat(link))continue;
+      const labels=[link.getAttribute('aria-label'),link.getAttribute('title'),link.textContent].map(clean);
+      if(!labels.some(text=>text.length<=300&&/^(?:name|username)\s*:/i.test(text)))continue;
+      const id=idOf(link);if(Number.isSafeInteger(id)&&id>0)labeled.add(id);
+    }
+    // Torn's own Name row remains identifiable even when responsive sidebar wrappers change.
+    for(const label of document.querySelectorAll('span,strong,b,div,dt,td,p,li,dd,label,th,section')){
+      if(inChat(label)||clean(label.textContent).length>300||!/^(?:name|username)\s*:/i.test(clean(label.textContent)))continue;
+      let scope=label;
+      for(let depth=0;scope&&depth<3;depth++,scope=scope.parentElement){
+        const text=clean(scope.textContent);if(text.length>300||!/^(?:name|username)\s*:/i.test(text))break;
+        const ids=new Set(Array.from(scope.querySelectorAll('a[href*="profiles.php"]')).filter(link=>!inChat(link)).map(idOf).filter(id=>Number.isSafeInteger(id)&&id>0));
+        if(ids.size===1){labeled.add([...ids][0]);break;}
+      }
+    }
+    const self=clean(selfName).toLowerCase();
+    for(const link of document.querySelectorAll('[id="sidebar"] a[href*="profiles.php"],[id="sidebarroot"] a[href*="profiles.php"],[class*="sidebar"] a[href*="profiles.php"]')){
+      const id=idOf(link);if(!Number.isSafeInteger(id)||id<=0)continue;if(inChat(link)){chatIds.add(id);continue;}sidebar.add(id);
+      const text=clean(link.textContent).toLowerCase();if(self&&(text===self||text==='name: '+self))named.add(id);
+    }
+    // A single sidebar profile identity is usable even when Torn decorates or hides its name text.
+    // Never select the expected ID from multiple candidates or override explicit Name fields.
+    const authoritative=new Set([...pageAccounts,...labeled]);
+    const conflict=authoritative.size>1;
+    const uniqueSidebar=!authoritative.size&&!named.size&&sidebar.size===1;
+    const owner=conflict?null:authoritative.size===1?[...authoritative][0]:named.size===1?[...named][0]:uniqueSidebar?[...sidebar][0]:null;
+    return{owner,strategy:conflict?'conflicting-account-fields':pageAccounts.size?'page-account':labeled.size?'name-field':named.size?'sidebar-name':uniqueSidebar?'sidebar-unique':'unavailable',pageAccountIds:[...pageAccounts],labeledIds:[...labeled],sidebarIds:[...sidebar],excludedChatIds:[...chatIds]};
+  }
+
+function owner(){return identity().owner;}
 function controls(root){return [...root.querySelectorAll('button,[role="button"],input[type="button"],input[type="submit"]')].filter(e=>visible(e)&&!e.disabled&&e.getAttribute('aria-disabled')!=='true'&&!/disabled/.test(e.className));}
 function percent(e,name){
  const values=[];
@@ -18,9 +61,14 @@ function percent(e,name){
  if(values.length)return ['suspicion','heat','temperature'].includes(name)?Math.max(...values):Math.min(...values);
  const m=clean(e.textContent).match(new RegExp(name+'\\s*[:\\-]?\\s*(\\d+(?:\\.\\d+)?)\\s*%','i'));return m?Number(m[1]):null;
 }
-function read(crime,expected){
- if(!valid(crime)||owner()!==expected)return {ok:false,note:'Open this account’s selected crime in the game browser. Account or page could not be verified.',choices:[]};
- const root=document.querySelector('.crime-root');if(!root||root.querySelector('[class*="loader___"]'))return {ok:false,note:'Crime page is still loading.',choices:[]};
+function read(crime,expected,name){
+ if(name!==undefined)selfName=clean(name);
+ const account=identity(),fail=note=>({ok:false,note,owner:account.owner||0,crime,choices:[]});
+ if(!valid(crime))return fail(document.hidden?'The game tab is hidden. Select the game tab and retry.':'Open '+crime+' in this account’s game browser, wait for Torn to load, then Scan controls.');
+ if(!account.owner)return fail('Logged-in account could not be identified ('+account.strategy+'). Wait for Torn’s Name row to load and scan again.');
+ if(account.owner!==expected)return fail('Wrong game account: Torn shows '+account.owner+'; the selected profile expects '+expected+'. Switch the game account before running.');
+ const root=document.querySelector('.crime-root')||document.querySelector('#react-root');if(!root||root.querySelector('[class*="loader___"]'))return {ok:false,note:'Crime page is still loading.',choices:[]};
+ if(crime==='cracking'){const missing=clean(root.textContent).match(/(?:Personal Computer or Laptop|Introduction to Computing(?: module)?) required/gi);if(missing?.length)return fail('Cracking is unavailable on this account: '+[...new Set(missing)].join('; ')+'. Complete these prerequisites in Torn first.');}
  if(/you are (?:in jail|in hospital)|not enough nerve|insufficient nerve/i.test(clean(root.textContent)))return {ok:false,note:'Torn reports a blocked state or insufficient nerve.',choices:[]};
  if(crime==='cracking'){
   const choices=[],elements=new Map(),cards=new Map();
@@ -67,10 +115,10 @@ const original=window.fetch;window.fetch=function(...args){const url=args[0]?.ur
 const open=XMLHttpRequest.prototype.open,send=XMLHttpRequest.prototype.send;
 XMLHttpRequest.prototype.open=function(method,url,...rest){this.__tcCrimeUrl=url;return open.call(this,method,url,...rest);};
 XMLHttpRequest.prototype.send=function(...args){const token=active,url=this.__tcCrimeUrl;if(token&&attempt(url))this.addEventListener('load',()=>{try{receipt(this.responseURL||url,this.responseType==='json'?this.response:JSON.parse(this.responseText),token);}catch{}},{once:true});return send.apply(this,args);};
-window.__tcCrimeLoop={version:2,read:(crime,expected)=>{const r=read(crime,expected);delete r.elements;return r;},start:(token,crime,expected,key)=>{
+window.__tcCrimeLoop={version:3,read:(crime,expected,name)=>{const r=read(crime,expected,name);delete r.elements;return r;},start:(token,crime,expected,key,name)=>{
  if(jobs.has(token))return {ok:true,dispatched:true,note:'Already dispatched; no duplicate click.'};
  if(active)return {ok:false,note:'Previous action is still awaiting its result.'};
- const r=read(crime,expected),b=r.elements?.get(key);if(!r.ok||!b)return {ok:false,note:r.note||'The planned control changed.'};
+ const r=read(crime,expected,name),b=r.elements?.get(key);if(!r.ok||!b)return {ok:false,note:r.note||'The planned control changed.'};
  const job={token,crime,owner:expected,done:false,ok:false,note:'Waiting for the native result.'};jobs.set(token,job);active=token;
  try{b.scrollIntoView({block:'center'});b.click();return {ok:true,dispatched:true};}catch{job.done=true;job.note='Dispatch uncertain. Review the game before another action.';active=null;return {ok:false,note:job.note};}
 },acknowledge:token=>{if(active===token)active=null;return {cleared:true};},get:token=>jobs.get(token)||{token,done:false,ok:false,note:'Pending result is unavailable on this page. Review before clearing.'}};

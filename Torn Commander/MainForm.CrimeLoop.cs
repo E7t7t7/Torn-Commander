@@ -40,23 +40,23 @@ public sealed partial class MainForm {
    _crimeLoopTabs[profile]=tab;_crimeLoopBusy=true;_crimeLoopProfile=profile;_crimeLoopStop=false;
    try{
     var key=CredentialManager.LoadApiKey(profile)??throw new InvalidDataException("Save this account's Torn API key first.");
-    using var owner=JsonDocument.Parse(await _api.FetchEndpointAsync("user/profile",key,fresh:true));j.Player=owner.RootElement.GetProperty("profile").GetProperty("id").GetInt32();
+    using var owner=JsonDocument.Parse(await _api.FetchEndpointAsync("user/profile",key,fresh:true));j.Player=owner.RootElement.GetProperty("profile").GetProperty("id").GetInt32();j.PlayerName=owner.RootElement.GetProperty("profile").GetProperty("name").GetString()??"";
     string code=await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory,"BundledScripts","Torn_Crime_Loop.js"));
     await tab.ExecuteScriptAsync(code);
     if(j.Pending.Length>0)await VerifyCrimeResult(profile,tab,j);
     using var bars=JsonDocument.Parse(await _api.FetchEndpointAsync("user/bars",key,fresh:true));j.AvailableNerve=bars.RootElement.GetProperty("bars").GetProperty("nerve").GetProperty("current").GetInt32();
-    _crimeLoopReading=await CrimeJs<CrimeReading>(tab,"window.__tcCrimeLoop.read("+JsonSerializer.Serialize(options.Crime)+","+j.Player+")");
+    _crimeLoopReading=await CrimeJs<CrimeReading>(tab,"window.__tcCrimeLoop.read("+JsonSerializer.Serialize(options.Crime)+","+j.Player+","+JsonSerializer.Serialize(j.PlayerName)+")");
     if(!_crimeLoopReading.Ok)throw new InvalidDataException(_crimeLoopReading.Note);
     if(action=="crimeScan"){j.Note=_crimeLoopReading.Note+" "+_crimeLoopReading.Choices.Count+" candidate action(s).";SaveCrime(profile,j);return;}
     if(action=="crimeStart"){j.SessionActions=0;j.SessionNerve=0;j.LastSkill=null;}
     j.State="running";
     while(!_crimeLoopStop&&profile==CurrentProfileId&&Active()==tab){
-     _crimeLoopReading=await CrimeJs<CrimeReading>(tab,"window.__tcCrimeLoop.read("+JsonSerializer.Serialize(options.Crime)+","+j.Player+")");
+     _crimeLoopReading=await CrimeJs<CrimeReading>(tab,"window.__tcCrimeLoop.read("+JsonSerializer.Serialize(options.Crime)+","+j.Player+","+JsonSerializer.Serialize(j.PlayerName)+")");
      if(!_crimeLoopReading.Ok)throw new InvalidDataException(_crimeLoopReading.Note);
      var next=CrimeLoopPlanner.Next(_crimeLoopReading,options,j.History,j.SessionNerve,j.SessionActions,j.AvailableNerve);
      if(next==null){j.State="complete";j.Note="Stopped at your nerve reserve, budget/action limit, or no eligible visible target. Open another target/game and scan if needed.";break;}
-     j.Pending=Guid.NewGuid().ToString("N");j.PendingChoice=next;j.Note="Next: "+next.Action+" — "+next.Target+" ("+next.Cost+" nerve). Waiting for one result.";SaveCrime(profile,j);
-     var ack=await CrimeJs<CrimeReceipt>(tab,"window.__tcCrimeLoop.start("+JsonSerializer.Serialize(j.Pending)+","+JsonSerializer.Serialize(options.Crime)+","+j.Player+","+JsonSerializer.Serialize(next.Key)+")");
+     j.Pending=Guid.NewGuid().ToString("N");j.PendingChoice=next;j.Note="Next: "+next.Action+" â€” "+next.Target+" ("+next.Cost+" nerve). Waiting for one result.";SaveCrime(profile,j);
+     var ack=await CrimeJs<CrimeReceipt>(tab,"window.__tcCrimeLoop.start("+JsonSerializer.Serialize(j.Pending)+","+JsonSerializer.Serialize(options.Crime)+","+j.Player+","+JsonSerializer.Serialize(next.Key)+","+JsonSerializer.Serialize(j.PlayerName)+")");
      if(!ack.Ok)throw new InvalidDataException(ack.Note);
      await VerifyCrimeResult(profile,tab,j);
      if(j.State=="paused")break;

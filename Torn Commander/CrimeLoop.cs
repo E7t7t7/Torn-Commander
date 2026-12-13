@@ -45,7 +45,7 @@ public sealed class CrimeLoopJournal {
  public CrimeLoopOptions Options{get;set;}=new();public string Note{get;set;}="Open a supported crime, scan, then start a bounded session.";
  public List<CrimeObservation> History{get;set;}=new();public string Pending{get;set;}="";
  public CrimeChoice? PendingChoice{get;set;}public int Player{get;set;}public int SessionActions{get;set;}public int SessionNerve{get;set;}
- public int AvailableNerve{get;set;}public double? LastSkill{get;set;}public string State{get;set;}="idle";
+ public string PlayerName{get;set;}="";public int AvailableNerve{get;set;}public double? LastSkill{get;set;}public string State{get;set;}="idle";
 }
 public static class CrimeLoopPlanner {
  public static CrimeChoice? Next(CrimeReading board,CrimeLoopOptions options,IEnumerable<CrimeObservation> history,int spent,int done,int nerve) {
