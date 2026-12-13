@@ -87,7 +87,7 @@ public static class CrimeLoopPlanner {
   if(!j.History.Any(x=>x.Receipt==receipt.Token)){
    var c=j.PendingChoice;double? gain=j.LastSkill.HasValue&&receipt.Skill.HasValue?receipt.Skill-j.LastSkill:null;
    j.History.Add(new(){Crime=j.Options.Crime,Action=c.Action,Target=c.Target,Nerve=c.Cost,Cash=receipt.Cash,SkillGain=gain,Receipt=receipt.Token});
-   j.SessionActions++;j.SessionNerve+=c.Cost;if(receipt.Nerve.HasValue)j.AvailableNerve=receipt.Nerve.Value;else j.AvailableNerve=Math.Max(0,j.AvailableNerve-c.Cost);
+   j.SessionActions++;j.SessionNerve+=Math.Max(c.Cost,receipt.Nerve.HasValue?Math.Max(0,j.AvailableNerve-receipt.Nerve.Value):c.Cost);if(receipt.Nerve.HasValue)j.AvailableNerve=receipt.Nerve.Value;else j.AvailableNerve=Math.Max(0,j.AvailableNerve-c.Cost);
    j.LastSkill=receipt.Skill;
   }
   j.Pending="";j.PendingChoice=null;j.History=j.History.TakeLast(10000).ToList();

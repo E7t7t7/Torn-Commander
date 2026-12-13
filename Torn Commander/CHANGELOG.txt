@@ -1,3 +1,11 @@
+v0.6.126 — Native burglary properties
+- Support Burgle and unique-outcome accessible labels; scope Case/Burgle and confidence to each native property.
+- Read direct text property names and distinguish repeated names with row keys. Preserve disabled-action guards.
+- Scan lists per-property confidence, including unavailable actions, without dispatching them. Temporary markup diagnostics removed.
+- Nerve accounting includes a larger observed bar decrease rather than understating the session budget.
+- Live authorized test performed scouting and casing, exhausting 68 of the 69 available nerve. It exposed the property parsing defect; after correction a read-only scan identified 20 properties and their separate 0%, 46%, and 90% confidence values. Live final Burgle and hustling continuation remain unverified due insufficient nerve.
+- Regression coverage includes actual native property sections, icon-only buttons, same-name rows, unique outcomes, and refusal of disabled Burgle.
+
 v0.6.125 — Burglary scouting row
 - Recognize the native Scout for targets row without requiring a Residential/Commercial/Industrial job heading.
 - Preserve Torn-selected scouting category and native 3-nerve button; no category changes or hidden requests.
