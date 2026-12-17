@@ -1,3 +1,14 @@
+v0.6.129 - Keyboard-only cracking slots
+- Enter unique helper suggestions through visible character slots when native text fields are absent. Verify each character before Crack.
+
+v0.6.128 - Accurate version display
+- Display the compiled version in the window and dashboard. Includes the cracking helper fix and isolated Edge verification from v0.6.127.
+
+v0.6.127 - Cracking helper and installation
+- Accept a unique current helper suggestion, fill and verify native password fields, then use Crack. Prefer completed answers and retain nerve and heat limits.
+- Read numbered password fields and their values, including layouts without character-slot classes.
+- Align release version metadata for installation and updates. Live completion depends on the helper exposing its current suggestion in the page.
+
 v0.6.126 — Native burglary properties
 - Support Burgle and unique-outcome accessible labels; scope Case/Burgle and confidence to each native property.
 - Read direct text property names and distinguish repeated names with row keys. Preserve disabled-action guards.
