@@ -23,7 +23,7 @@ public sealed class CrimeLoopOptions {
 public sealed class CrimeChoice {
  public string Key{get;set;}="";public string Action{get;set;}="";public string Target{get;set;}="";
  public int Cost{get;set;}public int? Confidence{get;set;}public int? Interest{get;set;}public int? Suspicion{get;set;}
- public int? Known{get;set;}public int? Length{get;set;}public bool Started{get;set;}
+ public string Suggestion{get;set;}="";public int? Known{get;set;}public int? Length{get;set;}public bool Started{get;set;}
  public bool Dangerous{get;set;}
 }
 public sealed class CrimeReading {
@@ -55,8 +55,9 @@ public static class CrimeLoopPlanner {
    c.Cost<=options.NerveBudget-spent&&c.Cost<=nerve-options.Reserve).ToList();
   if(options.Crime=="cracking"){
    if(board.Heat>=options.HeatLimit)return null;
-   choices=choices.Where(c=>(options.NewCrackingJobs||c.Started)&&(c.Action=="brute-force"&&c.Cost==7||c.Action=="crack"&&c.Cost==5)).ToList();
-   if(choices.Any(c=>c.Action=="crack"))choices=choices.Where(c=>c.Action=="crack").ToList();
+   choices=choices.Where(c=>(options.NewCrackingJobs||c.Started)&&((c.Action=="brute-force"&&c.Cost==7&&string.IsNullOrEmpty(c.Suggestion))||(c.Action=="crack"&&c.Cost==5&&c.Length.HasValue&&c.Known==c.Length)||(c.Action=="enter-and-crack"&&c.Cost==5&&!string.IsNullOrWhiteSpace(c.Suggestion)))).ToList();
+   if(choices.Any(c=>c.Action is "crack" or "enter-and-crack"))choices=choices.Where(c=>c.Action is "crack" or "enter-and-crack").ToList();
+   choices=choices.Where(c=>c.Action is "crack" or "enter-and-crack"||string.IsNullOrEmpty(c.Suggestion)).ToList();
    return choices.OrderByDescending(c=>c.Started).ThenBy(c=>c.Length.HasValue&&c.Known.HasValue?c.Length-c.Known:int.MaxValue).ThenBy(c=>c.Key,StringComparer.Ordinal).FirstOrDefault();
   }
   if(options.Crime=="burglary"){
