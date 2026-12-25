@@ -34,7 +34,12 @@ public sealed partial class MainForm {
    if(j.Pending.Length>0&&action!="crimeResume")throw new InvalidDataException("A previous action is unverified. Resume to check its receipt or review Torn before clearing it.");
    if(action=="crimeResume")options=j.Options;
    if(j.Options.Crime!=options.Crime)j.LastSkill=null;j.Options=options;
-   if(action=="crimeOpen"){NavigateActive(TornRoutes.Crimes+"#/"+options.Crime);j.Note="Open a property or the selected game, then Scan controls.";SaveCrime(profile,j);return;}
+   if(action=="crimeOpen"){var url=TornRoutes.Crimes+"#/"+options.Crime;if(Active()==null)await AddBrowserTabAsync(url);else NavigateActive(url);j.Note="Crime page opened. Select a burglary property or hustling game if needed. Preview is optional; Start session scans the live page.";SaveCrime(profile,j);return;}
+   if(action=="crimeStart"){
+    var active=Active();var current=active?.WebView.Source;
+    var onCrimePage=current!=null&&current.Scheme=="https"&&TornRoutes.IsTornHost(current.Host)&&current.AbsolutePath=="/page.php"&&System.Web.HttpUtility.ParseQueryString(current.Query).Get("sid")?.Equals("crimes",StringComparison.OrdinalIgnoreCase)==true;
+    if(!onCrimePage){var url=TornRoutes.Crimes+"#/"+options.Crime;if(active==null)await AddBrowserTabAsync(url);else NavigateActive(url);j.State="paused";j.Note="Opened the selected crime page. Choose a target game/property if required, then press Start session. No nerve was used.";SaveCrime(profile,j);return;}
+   }
    var tab=Active()??throw new InvalidDataException("Open this crime in the game browser.");
    if(action=="crimeResume"&&j.Pending.Length>0&&(!_crimeLoopTabs.TryGetValue(profile,out var pendingTab)||pendingTab!=tab))throw new InvalidDataException("Open the same crime tab to check its pending receipt, or review and clear the interrupted action.");
    _crimeLoopTabs[profile]=tab;_crimeLoopBusy=true;_crimeLoopProfile=profile;_crimeLoopStop=false;
@@ -54,7 +59,7 @@ public sealed partial class MainForm {
      _crimeLoopReading=await CrimeJs<CrimeReading>(tab,"window.__tcCrimeLoop.read("+JsonSerializer.Serialize(options.Crime)+","+j.Player+","+JsonSerializer.Serialize(j.PlayerName)+")");
      if(!_crimeLoopReading.Ok)throw new InvalidDataException(_crimeLoopReading.Note);
      var next=CrimeLoopPlanner.Next(_crimeLoopReading,options,j.History,j.SessionNerve,j.SessionActions,j.AvailableNerve);
-     if(next==null){j.State="complete";var suggested=options.Crime=="cracking"?_crimeLoopReading.Choices.Where(c=>!string.IsNullOrEmpty(c.Suggestion)).Select(c=>c.Target+" -> "+c.Suggestion).ToList():new List<string>();j.Note=suggested.Count>0?"Unique helper suggestion available. Review the word in Torn before further brute force. "+string.Join("; ",suggested):"Stopped at your nerve reserve, budget/action limit, or no eligible visible target. Open another target/game and scan if needed.";break;}
+     if(next==null){j.State="complete";var suggested=options.Crime=="cracking"?_crimeLoopReading.Choices.Where(c=>!string.IsNullOrEmpty(c.Suggestion)).Select(c=>c.Target+" -> "+c.Suggestion).ToList():new List<string>();j.Note=suggested.Count>0?"Unique helper suggestion available. Review the word in Torn before further brute force. "+string.Join("; ",suggested):_crimeLoopReading.Choices.Count==0&&j.SessionActions==0?"No eligible game or target is open. Select a burglary property or hustling game, then press Start session again. No nerve was used.":"Stopped at your nerve reserve, budget/action limit, or no eligible visible target. Open another target/game and scan if needed.";break;}
      j.Pending=Guid.NewGuid().ToString("N");j.PendingChoice=next;j.Note="Next: "+next.Action+" â€” "+next.Target+" ("+next.Cost+" nerve). Waiting for one result.";SaveCrime(profile,j);
      var ack=await CrimeJs<CrimeReceipt>(tab,"window.__tcCrimeLoop.start("+JsonSerializer.Serialize(j.Pending)+","+JsonSerializer.Serialize(options.Crime)+","+j.Player+","+JsonSerializer.Serialize(next.Key)+","+JsonSerializer.Serialize(j.PlayerName)+")");
      if(!ack.Ok)throw new InvalidDataException(ack.Note);

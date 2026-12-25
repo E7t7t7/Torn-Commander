@@ -1,3 +1,9 @@
+v0.6.130 - Paste firewall, city map recovery and simpler crime start
+- Block clipboard paste into Torn game tabs and Loss Desk worker tabs through keyboard, context menu, page paste/drop events, clipboard reads and execCommand. Commander copy buttons, normal typing and paste in non-Torn sites remain available.
+- City scanner switches to an existing City Map tab, upgrades stale in-page scanner instances, and recognizes additional Torn map marker formats.
+- Crime Start opens the selected crime page when needed, explains when a target game/property must be selected, and no longer requires the optional Preview scan.
+- Validation: city scanner and paste firewall simulations pass. Release build succeeds with existing WindowsBase and high-DPI warnings. Live Torn page and user-input verification remain pending.
+
 v0.6.129 - Keyboard-only cracking slots
 - Enter unique helper suggestions through visible character slots when native text fields are absent. Verify each character before Crack.
 

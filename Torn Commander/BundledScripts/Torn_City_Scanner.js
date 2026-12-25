@@ -2,7 +2,9 @@
 (() => {
  'use strict';
  const key='__TornCommanderCity';
- if(window[key])return;
+ const version=18;
+ if(window[key]?.version===version)return;
+ try{window[key]?.clear?.();}catch(_){}
  let entries=[],highlights=null,lastMap=null,styled=[],pending=null,ticket="";
  const attempted=new WeakSet();
  const alive=e=>e.marker?!!(e.map&&typeof e.map.hasLayer==="function"&&e.map.hasLayer(e.marker)):!!(e.el&&e.el.isConnected);
@@ -25,8 +27,13 @@
   const map=window.torn&&window.torn.map&&window.torn.map.lmap;
   if(map&&typeof map.eachLayer==='function'){
    map.eachLayer(layer=>{
-    const urls=layer.options&&layer.options.iconUrls;
-    if(!Array.isArray(urls)||typeof layer.getLatLng!=='function')return;
+    if(typeof layer.getLatLng!=='function')return;
+    const urls=[];
+    const options=layer.options||{};
+    if(Array.isArray(options.iconUrls))urls.push(...options.iconUrls);
+    if(options.iconUrl)urls.push(options.iconUrl);
+    if(options.icon&&options.icon.options&&options.icon.options.iconUrl)urls.push(options.icon.options.iconUrl);
+    if(layer._icon){if(layer._icon.src)urls.push(layer._icon.src);for(const image of layer._icon.querySelectorAll?.('img')||[])if(image.currentSrc||image.src)urls.push(image.currentSrc||image.src);}
     const id=urls.map(u=>idFrom(u,true)).find(Boolean);if(!id)return;
     const pos=layer.getLatLng();if(!pos||!Number.isFinite(pos.lat)||!Number.isFinite(pos.lng))return;
     if(entries.some(e=>e.marker===layer))return;
@@ -38,8 +45,8 @@
     for(const e of entries)L.circleMarker(e.pos,{radius:18,color:'#54d6c1',weight:3,fillOpacity:0.12,interactive:false}).addTo(highlights);
    }
   }else{
-   for(const el of document.querySelectorAll('img.map-user-item-icon')){
-    const id=idFrom(el.currentSrc||el.src,false);if(!id||!el.isConnected||entries.some(e=>e.el===el))continue;
+   for(const el of document.querySelectorAll('.leaflet-container img, img.map-user-item-icon, img[src*="/images/city_items/"]')){
+    const imageUrl=el.currentSrc||el.src;const id=idFrom(imageUrl,true)||idFrom(imageUrl,false);if(!id||!el.isConnected||entries.some(e=>e.el===el))continue;
     entries.push({id,el,name:String(el.alt||el.title||'').slice(0,100)});styled.push([el,el.style.outline]);el.style.outline='3px solid #54d6c1';
    }
   }
@@ -73,5 +80,5 @@
   result.note=pending?'One item action sent. Wait for Torn; complete any visible confirmation manually. Press again to check and move to the next item.':'One item action sent; its marker disappeared. Check Torn’s receipt. Press again for the next item.';
   return result;
  }
- window[key]={scan,focus,clear,collectNext};
+ window[key]={version,scan,focus,clear,collectNext};
 })();

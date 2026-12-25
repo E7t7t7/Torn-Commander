@@ -9,8 +9,8 @@ function harness({layers=[],images=[],mapReady=true,host='www.torn.com'}={}){
  vm.createContext(context);vm.runInContext(source,context);return {api:context.__TornCommanderCity,context,map,counts:()=>({pans,removed,clicks}),overlays};
 }
 const marker=id=>({options:{iconUrls:['/images/city_items/'+id+'/small.png']},getLatLng:()=>({lat:1,lng:2}),fire(){throw Error('Collection event must never be fired')}});
-const a=marker(67),b=marker(67),wrong={options:{iconUrls:['https://evil.invalid/city_items/68/a.png']},getLatLng:()=>({lat:1,lng:2})};
-const h=harness({layers:[a,b,wrong]});let result=h.api.scan();assert.equal(result.items.length,2,'duplicate item copies lost or hostile URL accepted');assert.equal(h.overlays.length,2);
+const a=marker(67),b=marker(67),changedIcon={options:{iconUrl:'/images/city_items/68/small.png'},getLatLng:()=>({lat:2,lng:3})},wrong={options:{iconUrls:['https://evil.invalid/city_items/68/a.png']},getLatLng:()=>({lat:1,lng:2})};
+const h=harness({layers:[a,b,changedIcon,wrong]});let result=h.api.scan();assert.equal(result.items.length,3,'duplicate item copies lost or marker icon shape missed');assert.equal(h.overlays.length,3);assert.equal(h.api.version,18);
 assert(h.api.focus(0));assert.equal(h.counts().pans,1);assert(!h.api.focus(-1));assert(!h.api.focus(99));
 h.map.hasLayer=()=>false;assert(!h.api.focus(0),'collected stale marker focus accepted');
 h.api.clear();assert(!h.api.focus(0));assert.equal(h.counts().removed,1);
@@ -18,8 +18,10 @@ assert.equal(harness({host:'evil.invalid'}).api.scan().state,'wrong-page');
 assert.equal(harness({mapReady:false}).api.scan().state,'not-ready');
 assert.equal(harness().api.scan().items.length,0);
 const image={src:'https://www.torn.com/images/items/68/small.png',alt:'Small First Aid Kit',isConnected:true,style:{outline:'old'},scrollIntoView(){this.scrolled=true}};
-const dom=harness({mapReady:false,images:[image]});result=dom.api.scan();assert.equal(result.items[0].id,68);assert(dom.api.focus(0));assert(image.scrolled);dom.api.clear();assert.equal(image.style.outline,'old');
+const cityImage={src:'https://www.torn.com/images/city_items/69/small.png',alt:'City item',isConnected:true,style:{outline:''},scrollIntoView(){this.scrolled=true}};
+const dom=harness({mapReady:false,images:[image,cityImage]});result=dom.api.scan();assert.equal(result.items.length,2,'image fallback missed a city_items URL');assert(dom.api.focus(0));assert(image.scrolled);dom.api.clear();assert.equal(image.style.outline,'old');
 const existing=h.api;vm.runInContext(source,h.context);assert.strictEqual(h.context.__TornCommanderCity,existing);
+const oldApi=harness();const stale={version:17,wasCleared:false,clear(){this.wasCleared=true;}};oldApi.context.__TornCommanderCity=stale;vm.runInContext(source,oldApi.context);assert.equal(oldApi.context.__TornCommanderCity.version,18,'new scanner did not replace stale in-page scanner');assert(stale.wasCleared,'old highlights were not cleared before upgrading the scanner');
 assert(!/\b(fetch|XMLHttpRequest|setInterval|MutationObserver)\b/.test(source),'Collector added network or background behavior');
 console.log('CITY SCANNER PASSED: canvas and image markers, duplicate quantities, hostile URLs, wrong/loading/empty pages, passive rings, manual focus, stale markers, clearing and reinjection. No network or collection events.');
 

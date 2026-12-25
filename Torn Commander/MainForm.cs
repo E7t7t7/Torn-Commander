@@ -624,7 +624,7 @@ public sealed partial class MainForm : Form
         _status.Dock = DockStyle.Fill;
         _status.BackColor = PanelBg;
         _status.ForeColor = TextMuted;
-        _status.Text = "Ready — Ctrl+T new tab • Ctrl+W close tab • Ctrl+L address";
+        _status.Text = "Ready — paste into Torn blocked • Ctrl+T new tab • Ctrl+W close tab • Ctrl+L address";
         _status.Padding = new Padding(6, 2, 0, 0);
 
         area.Controls.Add(toolbar, 0, 0);

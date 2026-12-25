@@ -4,12 +4,21 @@ public sealed partial class MainForm {
  private readonly Dictionary<string,JsonElement> _cityScans=new();
  private readonly HashSet<string> _cityActionBusy=new();
  private object CityDashboard()=>new{profileId=CurrentProfileId,scan=_cityScans.TryGetValue(CurrentProfileId,out var value)?(object)value:null};
+ private static bool IsCityMap(BrowserTab? tab){if(tab==null)return false;Uri? uri=tab.WebView.Source;if(uri!=null)return uri.Scheme=="https"&&TornRoutes.IsTornHost(uri.Host)&&uri.AbsolutePath=="/city.php";return Uri.TryCreate(tab.InitialUrl,UriKind.Absolute,out uri)&&uri.Scheme=="https"&&TornRoutes.IsTornHost(uri.Host)&&uri.AbsolutePath=="/city.php";}
+ private BrowserTab? FindCityMapTab()=>_browserTabObjects.LastOrDefault(IsCityMap);
  private async Task HandleCityAsync(string action,JsonElement root){
   var profile=ReadWorkerString(root,"profileId");if(profile!=CurrentProfileId)throw new InvalidOperationException("Selected account changed. Scan again.");
-  if(action=="cityOpen"){await AddBrowserTabAsync(TornRoutes.City);return;}
-  var tab=Active();if(tab?.WebView.CoreWebView2==null)throw new InvalidOperationException("Open City Map first.");
+  if(action=="cityOpen"){
+   var existing=FindCityMapTab();if(existing!=null)_browserTabs.SelectedTab=existing.Page;else await AddBrowserTabAsync(TornRoutes.City);
+   _cityScans.Remove(profile);FlashStatus("City Map is open. Select Map if Torn has not shown it yet, then press Scan City.");UpdateModernDashboard();return;
+  }
+  var tab=IsCityMap(Active())?Active():FindCityMapTab();
+  if(tab==null){await AddBrowserTabAsync(TornRoutes.City);_cityScans.Remove(profile);FlashStatus("Opened City Map. Let Torn finish loading, then press Scan City.");UpdateModernDashboard();return;}
+  if(Active()!=tab)_browserTabs.SelectedTab=tab.Page;
+  if(tab.WebView.CoreWebView2==null)throw new InvalidOperationException("City Map is still loading. Wait a moment, then press Scan City again.");
   var source=tab.WebView.Source;
-  if(source==null||source.Scheme!="https"||!TornRoutes.IsTornHost(source.Host)||source.AbsolutePath!="/city.php")throw new InvalidOperationException("Select the City Map game tab first.");
+  if(source==null||source.Scheme=="about"){FlashStatus("City Map is still loading. Wait a moment, then press Scan City again.");return;}
+  if(source.Scheme!="https"||!TornRoutes.IsTornHost(source.Host)||source.AbsolutePath!="/city.php")throw new InvalidOperationException("Select the City Map game tab first.");
   var path=Path.Combine(AppContext.BaseDirectory,"BundledScripts","Torn_City_Scanner.js");
   await tab.ExecuteScriptAsync(await File.ReadAllTextAsync(path));
   if(profile!=CurrentProfileId||tab!=Active())return;
