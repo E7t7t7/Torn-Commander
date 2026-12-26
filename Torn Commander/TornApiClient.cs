@@ -41,7 +41,7 @@ internal sealed class TornApiClient
         return body;
     }
 
-    public async Task<TornSnapshot> FetchFastSnapshotAsync(string key, CancellationToken ct = default)
+    public async Task<TornSnapshot> FetchFastSnapshotAsync(string key, CancellationToken ct = default, IProgress<string>? progress = null)
     {
         var s = new TornSnapshot();
         var requests = new (string Name, string Path)[]
@@ -55,16 +55,24 @@ internal sealed class TornApiClient
             ("faction", "user/faction")
         };
 
-        var results = await Task.WhenAll(requests.Select(x => TryFetchAsync(x.Name, x.Path, key, ct)));
+        var completed = 0;
+        var results = await Task.WhenAll(requests.Select(async x =>
+        {
+            var result = await TryFetchAsync(x.Name, x.Path, key, ct);
+            var count = Interlocked.Increment(ref completed);
+            progress?.Report($"API sync: account data {count}/{requests.Length} — {x.Name}.");
+            return result;
+        }));
         ApplyFetchResults(s, results);
         s.FastRetrievedAt = DateTime.Now;
         ParseCommon(s);
         return s;
     }
 
-    public async Task<TornSnapshot> FetchFullSnapshotAsync(string key, CancellationToken ct = default)
+    public async Task<TornSnapshot> FetchFullSnapshotAsync(string key, CancellationToken ct = default, IProgress<string>? progress = null)
     {
-        var s = await FetchFastSnapshotAsync(key, ct);
+        progress?.Report("API full sync: reading current account data…");
+        var s = await FetchFastSnapshotAsync(key, ct, progress);
         ct.ThrowIfCancellationRequested();
         var requests = new (string Name, string Path)[]
         {
@@ -86,22 +94,32 @@ internal sealed class TornApiClient
             ("torn_crimes", "torn/crimes")
         };
 
-        var results = await Task.WhenAll(requests.Select(x => TryFetchAsync(x.Name, x.Path, key, ct)));
+        progress?.Report($"API full sync: reading expanded data ({requests.Length} sections)…");
+        var expandedCompleted = 0;
+        var results = await Task.WhenAll(requests.Select(async x =>
+        {
+            var result = await TryFetchAsync(x.Name, x.Path, key, ct);
+            var count = Interlocked.Increment(ref expandedCompleted);
+            progress?.Report($"API full sync: expanded data {count}/{requests.Length} — {x.Name}.");
+            return result;
+        }));
         ApplyFetchResults(s, results);
 
         ct.ThrowIfCancellationRequested();
-        await FetchCrimeProgressAsync(s, key, ct);
+        await FetchCrimeProgressAsync(s, key, ct, progress);
 
         // Directors/employees can expose their live company addiction effectiveness through
         // /company/employees when the saved key has sufficient access. This is best-effort:
         // a restricted key should never make the rest of Torn Commander fail.
         if (s.PlayerId is not null && !string.IsNullOrWhiteSpace(s.CompanyName))
         {
+            progress?.Report("API full sync: checking company employee details…");
             var companyEmployees = await TryFetchAsync("companyemployees", "company/employees", key, ct);
             if (companyEmployees.Json is not null)
                 s.RawJson[companyEmployees.Name] = companyEmployees.Json;
         }
 
+        progress?.Report("API full sync: finalizing and updating recommendations…");
         s.FullRetrievedAt = DateTime.Now;
         ParseCommon(s);
         ParsePerks(s);
@@ -222,6 +240,10 @@ internal sealed class TornApiClient
         {
             return (name, await GetAsync(path, key, ct), null);
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
             return (name, null, ex.Message);
@@ -239,13 +261,18 @@ internal sealed class TornApiClient
         }
     }
 
-    private async Task FetchCrimeProgressAsync(TornSnapshot s, string key, CancellationToken ct)
+    private async Task FetchCrimeProgressAsync(TornSnapshot s, string key, CancellationToken ct, IProgress<string>? progress = null)
     {
+        progress?.Report("API full sync: loading Crimes 2.0 catalog…");
         string catalogJson;
         try
         {
             catalogJson = s.RawJson.TryGetValue("torn_crimes", out var existing) ? existing : await GetAsync("torn/crimes", key, ct);
             s.RawJson["torn_crimes"] = catalogJson;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex)
         {
@@ -254,8 +281,10 @@ internal sealed class TornApiClient
         }
 
         var catalog = ParseCrimeCatalog(catalogJson);
+        progress?.Report($"API full sync: reading {catalog.Count} Crimes 2.0 categories…");
         // Limit pending crime reads; all HTTP sends also use the process-wide paced queue.
         using var gate = new SemaphoreSlim(4);
+        var completed = 0;
         var tasks = catalog.Select(async crime =>
         {
             await gate.WaitAsync(ct);
@@ -263,10 +292,18 @@ internal sealed class TornApiClient
             {
                 var json = await GetAsync($"user/{crime.Id}/crimes", key, ct);
                 ApplyCrimeStats(crime, json);
+                var count = Interlocked.Increment(ref completed);
+                progress?.Report($"API full sync: Crimes 2.0 {count}/{catalog.Count} — {crime.Name}.");
                 return (Crime: crime, Json: json, Error: (string?)null);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
             }
             catch (Exception ex)
             {
+                var count = Interlocked.Increment(ref completed);
+                progress?.Report($"API full sync: Crimes 2.0 {count}/{catalog.Count} — {crime.Name} unavailable.");
                 return (Crime: crime, Json: (string?)null, Error: ex.Message);
             }
             finally

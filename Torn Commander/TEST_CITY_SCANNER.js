@@ -10,7 +10,7 @@ function harness({layers=[],images=[],mapReady=true,host='www.torn.com'}={}){
 }
 const marker=id=>({options:{iconUrls:['/images/city_items/'+id+'/small.png']},getLatLng:()=>({lat:1,lng:2}),fire(){throw Error('Collection event must never be fired')}});
 const a=marker(67),b=marker(67),changedIcon={options:{iconUrl:'/images/city_items/68/small.png'},getLatLng:()=>({lat:2,lng:3})},wrong={options:{iconUrls:['https://evil.invalid/city_items/68/a.png']},getLatLng:()=>({lat:1,lng:2})};
-const h=harness({layers:[a,b,changedIcon,wrong]});let result=h.api.scan();assert.equal(result.items.length,3,'duplicate item copies lost or marker icon shape missed');assert.equal(h.overlays.length,3);assert.equal(h.api.version,18);
+const h=harness({layers:[a,b,changedIcon,wrong]});let result=h.api.scan();assert.equal(result.items.length,3,'duplicate item copies lost or marker icon shape missed');assert.equal(h.overlays.length,3);assert.equal(h.api.version,19);
 assert(h.api.focus(0));assert.equal(h.counts().pans,1);assert(!h.api.focus(-1));assert(!h.api.focus(99));
 h.map.hasLayer=()=>false;assert(!h.api.focus(0),'collected stale marker focus accepted');
 h.api.clear();assert(!h.api.focus(0));assert.equal(h.counts().removed,1);
@@ -21,8 +21,16 @@ const image={src:'https://www.torn.com/images/items/68/small.png',alt:'Small Fir
 const cityImage={src:'https://www.torn.com/images/city_items/69/small.png',alt:'City item',isConnected:true,style:{outline:''},scrollIntoView(){this.scrolled=true}};
 const dom=harness({mapReady:false,images:[image,cityImage]});result=dom.api.scan();assert.equal(result.items.length,2,'image fallback missed a city_items URL');assert(dom.api.focus(0));assert(image.scrolled);dom.api.clear();assert.equal(image.style.outline,'old');
 const existing=h.api;vm.runInContext(source,h.context);assert.strictEqual(h.context.__TornCommanderCity,existing);
-const oldApi=harness();const stale={version:17,wasCleared:false,clear(){this.wasCleared=true;}};oldApi.context.__TornCommanderCity=stale;vm.runInContext(source,oldApi.context);assert.equal(oldApi.context.__TornCommanderCity.version,18,'new scanner did not replace stale in-page scanner');assert(stale.wasCleared,'old highlights were not cleared before upgrading the scanner');
+const oldApi=harness();const stale={version:18,wasCleared:false,clear(){this.wasCleared=true;}};oldApi.context.__TornCommanderCity=stale;vm.runInContext(source,oldApi.context);assert.equal(oldApi.context.__TornCommanderCity.version,19,'new scanner did not replace stale in-page scanner');assert(stale.wasCleared,'old highlights were not cleared before upgrading the scanner');
 assert(!/\b(fetch|XMLHttpRequest|setInterval|MutationObserver)\b/.test(source),'Collector added network or background behavior');
+const cssMarker={isConnected:true,style:{backgroundImage:'url("https://www.torn.com/images/city_items/70/small.png")',outline:''},getAttribute(name){return name==='style'?this.style.backgroundImage:null;},querySelectorAll(){return[];},scrollIntoView(){this.scrolled=true;}};
+const cssDom=harness({mapReady:false,images:[cssMarker]});result=cssDom.api.scan();assert.equal(result.items.length,1,'CSS background city marker was missed');
+const dataMarker={isConnected:true,style:{outline:''},getAttribute(name){return name==='data-item-id'?'71':null;},querySelectorAll(){return[];},scrollIntoView(){}};
+const dataDom=harness({mapReady:false,images:[dataMarker]});result=dataDom.api.scan();assert.equal(result.items.length,1,'data-item-id marker was missed');
+const containerMap={eachLayer:fn=>fn(marker(72)),hasLayer:()=>true,panTo(){},removeLayer(){}};
+const container={_leaflet_map:containerMap};
+const discovered=harness({mapReady:false});discovered.context.document.querySelectorAll=(selector)=>selector==='.leaflet-container'?[container]:[];
+result=discovered.api.scan();assert.equal(result.items.length,1,'Leaflet map attached to its DOM container was missed');
 console.log('CITY SCANNER PASSED: canvas and image markers, duplicate quantities, hostile URLs, wrong/loading/empty pages, passive rings, manual focus, stale markers, clearing and reinjection. No network or collection events.');
 
 const pool=[marker(67),marker(68)];let pickups=0;

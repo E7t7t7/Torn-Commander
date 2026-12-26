@@ -4,7 +4,7 @@ public sealed partial class MainForm {
  private readonly Dictionary<string,JsonElement> _cityScans=new();
  private readonly HashSet<string> _cityActionBusy=new();
  private object CityDashboard()=>new{profileId=CurrentProfileId,scan=_cityScans.TryGetValue(CurrentProfileId,out var value)?(object)value:null};
- private static bool IsCityMap(BrowserTab? tab){if(tab==null)return false;Uri? uri=tab.WebView.Source;if(uri!=null)return uri.Scheme=="https"&&TornRoutes.IsTornHost(uri.Host)&&uri.AbsolutePath=="/city.php";return Uri.TryCreate(tab.InitialUrl,UriKind.Absolute,out uri)&&uri.Scheme=="https"&&TornRoutes.IsTornHost(uri.Host)&&uri.AbsolutePath=="/city.php";}
+ private static bool IsCityMap(BrowserTab? tab){if(tab==null)return false;Uri? uri=tab.WebView.Source;if(uri!=null)return uri.Scheme=="https"&&TornRoutes.IsTornHost(uri.Host)&&uri.AbsolutePath.Equals("/city.php",StringComparison.OrdinalIgnoreCase);return Uri.TryCreate(tab.InitialUrl,UriKind.Absolute,out uri)&&uri.Scheme=="https"&&TornRoutes.IsTornHost(uri.Host)&&uri.AbsolutePath.Equals("/city.php",StringComparison.OrdinalIgnoreCase);}
  private BrowserTab? FindCityMapTab()=>_browserTabObjects.LastOrDefault(IsCityMap);
  private async Task HandleCityAsync(string action,JsonElement root){
   var profile=ReadWorkerString(root,"profileId");if(profile!=CurrentProfileId)throw new InvalidOperationException("Selected account changed. Scan again.");
@@ -18,15 +18,24 @@ public sealed partial class MainForm {
   if(tab.WebView.CoreWebView2==null)throw new InvalidOperationException("City Map is still loading. Wait a moment, then press Scan City again.");
   var source=tab.WebView.Source;
   if(source==null||source.Scheme=="about"){FlashStatus("City Map is still loading. Wait a moment, then press Scan City again.");return;}
-  if(source.Scheme!="https"||!TornRoutes.IsTornHost(source.Host)||source.AbsolutePath!="/city.php")throw new InvalidOperationException("Select the City Map game tab first.");
+  if(source.Scheme!="https"||!TornRoutes.IsTornHost(source.Host)||!source.AbsolutePath.Equals("/city.php",StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("Select the City Map game tab first.");
   var path=Path.Combine(AppContext.BaseDirectory,"BundledScripts","Torn_City_Scanner.js");
   await tab.ExecuteScriptAsync(await File.ReadAllTextAsync(path));
   if(profile!=CurrentProfileId||tab!=Active())return;
   if(action is "cityScan" or "cityCollect"){
    if(!_cityActionBusy.Add(profile)){FlashStatus("A city action is already running. No extra item clicked.");return;}
-   string? raw;
+   string? raw=null;
    try{
-    raw=await tab.ExecuteScriptAsync(action=="cityCollect"?"window.__TornCommanderCity.collectNext("+JsonSerializer.Serialize(ReadWorkerString(root,"ticket"))+")":"window.__TornCommanderCity.scan()");
+    var scanCommand=action=="cityCollect"?"window.__TornCommanderCity.collectNext("+JsonSerializer.Serialize(ReadWorkerString(root,"ticket"))+")":"window.__TornCommanderCity.scan()";
+    var retries=action=="cityScan"?24:1;
+    for(var attempt=0;attempt<retries;attempt++){
+     raw=await tab.ExecuteScriptAsync(scanCommand);
+     if(profile!=CurrentProfileId||tab!=Active())return;
+     if(string.IsNullOrWhiteSpace(raw)||raw=="null"||action=="cityCollect")break;
+     using var probe=JsonDocument.Parse(raw);
+     if(!probe.RootElement.TryGetProperty("state",out var state)||state.GetString()!="not-ready")break;
+     await Task.Delay(250);
+    }
    }finally{_cityActionBusy.Remove(profile);}
    using var d=JsonDocument.Parse(raw??"null");
    if(profile!=CurrentProfileId||tab!=Active())return;

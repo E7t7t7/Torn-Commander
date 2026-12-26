@@ -26,6 +26,10 @@ public sealed partial class MainForm : Form
     private System.Windows.Forms.Timer? _fullTimer;
     private System.Windows.Forms.Timer? _uiTimer;
     private bool _syncing;
+    private string _activeApiSyncKind = "";
+    private string _activeApiSyncProfileId = "";
+    private string? _queuedFullSyncProfileId;
+    private bool _queuedFullSyncShowErrors;
 
     private readonly TabControl _browserTabs = new();
     private readonly List<BrowserTab> _browserTabObjects = new();
@@ -408,17 +412,35 @@ public sealed partial class MainForm : Form
             return;
         }
         var doomed = CurrentProfile;
-        var attachedOrders = _lossOrders.Count(x => !x.IsClosed &&
-            (x.ProfileAId.Equals(doomed.Id, StringComparison.OrdinalIgnoreCase) || x.ProfileBId.Equals(doomed.Id, StringComparison.OrdinalIgnoreCase)));
-        if (attachedOrders > 0)
+        var attachedOrders = _lossOrders.Where(x => !x.IsClosed &&
+            (x.ProfileAId.Equals(doomed.Id, StringComparison.OrdinalIgnoreCase) || x.ProfileBId.Equals(doomed.Id, StringComparison.OrdinalIgnoreCase))).ToList();
+        var providerOrders = attachedOrders.Where(x =>
+            !(x.SourceService ?? "").Equals("Direct", StringComparison.OrdinalIgnoreCase) ||
+            !string.IsNullOrWhiteSpace(x.DiscordContractId)).ToList();
+        var otherProviderOrders = providerOrders.Where(x => !(x.SourceService ?? "").Equals("FFScouter", StringComparison.OrdinalIgnoreCase) || x.RemoteClaimId <= 0).ToList();
+        if (otherProviderOrders.Count > 0)
         {
-            MessageBox.Show($"'{doomed.Name}' is still assigned to {attachedOrders} unfinished Loss Desk order(s). Complete or reassign those orders before removing this profile. Nothing was changed.",
-                "Profile in use", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            var providers = string.Join(", ", otherProviderOrders.Select(x => string.IsNullOrWhiteSpace(x.SourceService) ? "external" : x.SourceService).Distinct(StringComparer.OrdinalIgnoreCase));
+            MessageBox.Show($"'{doomed.Name}' still has {otherProviderOrders.Count} unfinished provider-managed loss job(s) ({providers}). Leave or finish those with their provider first, then remove this profile. Commander will not close a remote contract by only changing its local record.",
+                "Release provider claims first", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
-        var confirm = $"Remove Commander profile '{doomed.Name}'?\n\nThis does NOT delete the Torn game account.\nThe saved Commander API key will be removed from Windows Credential Manager.\n\nBrowser cookies and local profile data are deliberately kept as a backup. They will not automatically be reused for newly created profiles.\n\nAny initialized Loss Desk worker using this profile will be stopped and closed.";
+        var localOrders = attachedOrders.Where(x => (x.SourceService ?? "").Equals("Direct", StringComparison.OrdinalIgnoreCase) && string.IsNullOrWhiteSpace(x.DiscordContractId)).ToList();
+        var ffOrders = providerOrders.Where(x => (x.SourceService ?? "").Equals("FFScouter", StringComparison.OrdinalIgnoreCase)).ToList();
+        var openOrderSummary = localOrders.Count == 0
+            ? "No unfinished local Loss Desk orders are assigned to this profile."
+            : "These local orders will be cancelled at their current verified delivered count; their delivery and payout history will be kept:\n" +
+              string.Join("\n", localOrders.Take(8).Select(x => $"• {x.BuyerName}: {x.CompletedTotal}/{x.RequestedLosses} delivered")) +
+              (localOrders.Count > 8 ? $"\n…and {localOrders.Count - 8} more." : "");
+        if (ffOrders.Count > 0)
+            openOrderSummary += $"\n\n{ffOrders.Count} active FFScouter claim(s) will be released through FFScouter after this confirmation. Commander will ask once more for each claim. If release cannot be confirmed, the profile will stay.";
+        var confirm = $"Remove Commander profile '{doomed.Name}'?\n\n{openOrderSummary}\n\nThis does NOT delete the Torn game account. The saved Commander and seller API keys will be removed from Windows Credential Manager.\n\nBrowser cookies and local profile data are deliberately kept as a backup. They will not automatically be reused for newly created profiles.\n\nAny initialized Loss Desk worker using this profile will be stopped and closed.";
         if (MessageBox.Show(confirm, "Remove Commander profile", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
             return;
+
+        _apiSyncCancellation?.Cancel();
+        _queuedFullSyncProfileId = null;
+        _queuedFullSyncShowErrors = false;
 
         // Profile removal must never leave an orphan worker clicking Torn.
         if (_lossWorkerA is not null && _lossWorkerA.ProfileId.Equals(doomed.Id, StringComparison.OrdinalIgnoreCase))
@@ -439,9 +461,41 @@ public sealed partial class MainForm : Form
             _lossWorkerHostB?.Controls.Clear();
             _lossWorkerHostB?.Controls.Add(WorkerPlaceholder("Account B worker not initialized."));
         }
+        foreach (var claimId in ffOrders.Select(x => x.RemoteClaimId).Where(x => x > 0).Distinct())
+        {
+            await HandleFFRelease(doomed.Id, claimId);
+            var claim = FFFor(doomed.Id).Claims.GetValueOrDefault(claimId);
+            if (claim is null || !FFSellerData.Closed(claim.State))
+            {
+                MessageBox.Show($"FFScouter claim {claimId} is not confirmed released. The profile stays in Commander. Check its release status in the FFScouter panel, then remove the profile again.",
+                    "Profile removal stopped", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+        }
+        if (localOrders.Count > 0)
+        {
+            var before = localOrders.Select(x => (Order: x, x.Status, x.NextA, x.NextB, x.ClosedUtc)).ToList();
+            try
+            {
+                foreach (var order in localOrders)
+                    LossSettlement.Save(order, close: true, cancel: true, cash: null, xanax: null, persist: static () => { });
+                SaveLossOrders();
+            }
+            catch (Exception ex)
+            {
+                foreach (var item in before)
+                {
+                    item.Order.Status = item.Status;
+                    item.Order.NextA = item.NextA;
+                    item.Order.NextB = item.NextB;
+                    item.Order.ClosedUtc = item.ClosedUtc;
+                }
+                MessageBox.Show($"Commander could not safely release the local loss orders, so the profile remains.\n\n{ex.Message}", "Profile removal stopped", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+        }
         CloseAllTabs();
-        CredentialManager.ForgetApiKey(doomed.Id);CredentialManager.ForgetScouterKey(doomed.Id);
-        CredentialManager.ForgetIntelKey(doomed.Id,true);CredentialManager.ForgetIntelKey(doomed.Id,false);
+        CredentialManager.ForgetApiKey(doomed.Id);CredentialManager.ForgetScouterKey(doomed.Id);CredentialManager.ForgetSellerKey(doomed.Id);CredentialManager.ForgetIntelKey(doomed.Id,true);CredentialManager.ForgetIntelKey(doomed.Id,false);
         var fallback = _settings.Profiles.First(x => !x.Id.Equals(doomed.Id, StringComparison.OrdinalIgnoreCase));
         _settings.Profiles.Remove(doomed);
         _settings.CurrentProfileId = fallback.Id;
@@ -1840,6 +1894,8 @@ public sealed partial class MainForm : Form
         using var syncCancellation = new CancellationTokenSource();
         _apiSyncCancellation = syncCancellation;
         _syncing = true;
+        _activeApiSyncKind = "fast";
+        _activeApiSyncProfileId = syncProfile;
         _apiStatusLabel.Text = "API: fast sync — paced requests…";
         UpdateModernDashboard();
         try
@@ -1863,14 +1919,37 @@ public sealed partial class MainForm : Form
         finally
         {
             if (ReferenceEquals(_apiSyncCancellation, syncCancellation)) _apiSyncCancellation = null;
+            var runQueuedFull = _queuedFullSyncProfileId is not null &&
+                _queuedFullSyncProfileId.Equals(CurrentProfileId, StringComparison.OrdinalIgnoreCase) &&
+                _activeApiSyncKind == "fast";
+            var queuedShowErrors = _queuedFullSyncShowErrors;
+            if (runQueuedFull) _queuedFullSyncProfileId = null;
+            if (runQueuedFull) _queuedFullSyncShowErrors = false;
+            if (_activeApiSyncKind == "fast") { _activeApiSyncKind = ""; _activeApiSyncProfileId = ""; }
             _syncing = false;
             UpdateModernDashboard();
+            if (runQueuedFull) await RefreshFullAsync(queuedShowErrors);
         }
     }
 
     private async Task RefreshFullAsync(bool showErrors)
     {
-        if (_syncing) return;
+        if (_syncing)
+        {
+            if (!_activeApiSyncProfileId.Equals(CurrentProfileId, StringComparison.OrdinalIgnoreCase) ||
+                _activeApiSyncKind == "fast")
+            {
+                _queuedFullSyncProfileId = CurrentProfileId;
+                _queuedFullSyncShowErrors |= showErrors;
+                _apiStatusLabel.Text = _activeApiSyncKind == "fast"
+                    ? "API: full sync queued behind the current fast refresh."
+                    : "API: full sync queued for the selected account; current sync is finishing first.";
+            }
+            else if (showErrors)
+                _apiStatusLabel.Text = "API: full sync is already running for this account.";
+            UpdateModernDashboard();
+            return;
+        }
         var key = CredentialManager.LoadApiKey(CurrentProfileId);
         if (string.IsNullOrWhiteSpace(key))
         {
@@ -1883,12 +1962,19 @@ public sealed partial class MainForm : Form
         using var syncCancellation = new CancellationTokenSource();
         _apiSyncCancellation = syncCancellation;
         _syncing = true;
-        _apiStatusLabel.Text = "API: full sync — reading perks, education, Crimes 2.0 and awards…";
+        _activeApiSyncKind = "full";
+        _activeApiSyncProfileId = syncProfile;
+        _apiStatusLabel.Text = "API: full sync — starting paced account requests…";
         FlashStatus("Full API sync running with paced requests…");
         UpdateModernDashboard();
         try
         {
-            var fresh = await _api.FetchFullSnapshotAsync(key, syncCancellation.Token);
+            var progress = new Progress<string>(message =>
+            {
+                if (syncProfile == CurrentProfileId && ReferenceEquals(_apiSyncCancellation, syncCancellation))
+                    _apiStatusLabel.Text = message;
+            });
+            var fresh = await _api.FetchFullSnapshotAsync(key, syncCancellation.Token, progress);
             if (syncProfile != CurrentProfileId) return;
             if (fresh.Errors.Any(x => x.Contains("Torn API cooldown", StringComparison.Ordinal)))
             {
@@ -1900,7 +1986,12 @@ public sealed partial class MainForm : Form
                 return;
             }
             _snapshot = fresh;
-            if (showErrors) await SyncFactionIntelligenceAsync();
+            if (showErrors)
+            {
+                _apiStatusLabel.Text = "API full sync: loading faction intelligence…";
+                UpdateModernDashboard();
+                await SyncFactionIntelligenceAsync();
+            }
             if (syncProfile != CurrentProfileId) return;
             UpdateAllUi();
             _apiStatusLabel.Text = _snapshot.Errors.Count == 0
@@ -1923,8 +2014,16 @@ public sealed partial class MainForm : Form
         finally
         {
             if (ReferenceEquals(_apiSyncCancellation, syncCancellation)) _apiSyncCancellation = null;
+            var runQueuedFull = _queuedFullSyncProfileId is not null &&
+                _queuedFullSyncProfileId.Equals(CurrentProfileId, StringComparison.OrdinalIgnoreCase) &&
+                !_activeApiSyncProfileId.Equals(CurrentProfileId, StringComparison.OrdinalIgnoreCase);
+            var queuedShowErrors = _queuedFullSyncShowErrors;
+            if (runQueuedFull) _queuedFullSyncProfileId = null;
+            if (runQueuedFull) _queuedFullSyncShowErrors = false;
+            if (_activeApiSyncKind == "full") { _activeApiSyncKind = ""; _activeApiSyncProfileId = ""; }
             _syncing = false;
             UpdateModernDashboard();
+            if (runQueuedFull) await RefreshFullAsync(queuedShowErrors);
         }
     }
 

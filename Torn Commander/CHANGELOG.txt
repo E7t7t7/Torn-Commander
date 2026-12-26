@@ -1,3 +1,11 @@
+v0.6.132 - API sync progress, City Map recovery and loss-job release
+- Full API sync now shows per-request progress through account data, expanded sections, Crimes 2.0 categories, company details, and final recommendation rebuild. Cancelling/profile switching now cancels queued API reads cleanly.
+- Manual full sync requests queue behind an active fast refresh instead of disappearing; a queued request for a newly selected profile runs after the old profile sync exits.
+- City scanning retries a still-loading map for up to six seconds, discovers Leaflet maps attached to their map container, and reads item IDs from layer metadata, nested icon URLs, CSS background images, and data attributes. It still sends only one pickup action for each explicit Collect click.
+- Removing a profile now offers to cancel unfinished local Loss Desk orders at their current verified delivery count and retains payout/history data. Provider-managed claims still must be released through the provider before profile removal.
+- Removing a profile also removes its saved FFScouter seller key.
+- Validation: release workflow compiles the Windows application and runs the City scanner simulation, including CSS marker, data-attribute and attached Leaflet map fixtures. No live map pickup, remote claim, or profile deletion was performed.
+
 v0.6.131 - Torn text automation safety lock
 - Torn pages now reject clipboard paste/drop and Commander-generated text insertion through text-input value setters, editable DOM writes, synthetic typing, insertText commands, and programmatic submission of editable forms. Native user typing and ordinary user clicks remain available.
 - Synthetic submit actions on editable forms are blocked. Torn WebView developer tools are disabled; developer tools remain available on non-Torn pages.
