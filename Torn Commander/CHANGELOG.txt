@@ -1,3 +1,9 @@
+v0.6.131 - Torn text automation safety lock
+- Torn pages now reject clipboard paste/drop and Commander-generated text insertion through text-input value setters, editable DOM writes, synthetic typing, insertText commands, and programmatic submission of editable forms. Native user typing and ordinary user clicks remain available.
+- Synthetic submit actions on editable forms are blocked. Torn WebView developer tools are disabled; developer tools remain available on non-Torn pages.
+- This safety boundary intentionally stops automated text-entry workflows, including automatic cracking answer entry. Button-based fight and medical actions remain available.
+- Validation: release workflow runs the existing paste-firewall checks and the full Windows build. No live Torn text or chat interaction was used.
+
 v0.6.130 - Paste firewall, city map recovery and simpler crime start
 - Block clipboard paste into Torn game tabs and Loss Desk worker tabs through keyboard, context menu, page paste/drop events, clipboard reads and execCommand. Commander copy buttons, normal typing and paste in non-Torn sites remain available.
 - City scanner switches to an existing City Map tab, upgrades stale in-page scanner instances, and recognizes additional Torn map marker formats.

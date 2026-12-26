@@ -77,7 +77,7 @@ internal sealed class LossAutoCycleWorker : IDisposable
         await _webView.EnsureCoreWebView2Async(environment);
         var core = _webView.CoreWebView2 ?? throw new InvalidOperationException("WebView2 did not initialize.");
         await WebViewPasteGuard.InstallAsync(_webView, SetStatus, TornRoutes.Home);
-        core.Settings.AreDevToolsEnabled = true;
+        core.Settings.AreDevToolsEnabled = false;
         core.Settings.IsStatusBarEnabled = true;
         core.WebMessageReceived += CoreOnWebMessageReceived;
         core.NavigationCompleted += (_, e) =>

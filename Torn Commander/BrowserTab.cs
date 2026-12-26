@@ -53,7 +53,7 @@ internal sealed class BrowserTab : IDisposable
     {
         await WebView.EnsureCoreWebView2Async(env);
         var core = WebView.CoreWebView2;
-        core.Settings.AreDevToolsEnabled = true;
+        core.Settings.AreDevToolsEnabled = !TornRoutes.IsTornHost(new Uri(InitialUrl).Host);
         core.Settings.IsStatusBarEnabled = false;
         core.Settings.IsZoomControlEnabled = true;
         core.Settings.IsWebMessageEnabled = true;
@@ -108,6 +108,7 @@ internal sealed class BrowserTab : IDisposable
             if (IsAllowed(uri))
             {
                 core.Settings.AreDefaultContextMenusEnabled = !TornRoutes.IsTornHost(uri.Host);
+                core.Settings.AreDevToolsEnabled = !TornRoutes.IsTornHost(uri.Host);
                 _status(uri.Host);
                 return;
             }
