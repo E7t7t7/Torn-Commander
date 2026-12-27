@@ -4,6 +4,11 @@ $openAt=$handlerSource.IndexOf('if(action=="crimeOpen")',[StringComparison]::Ord
 $startAt=$handlerSource.IndexOf('if(action=="crimeStart")',[StringComparison]::Ordinal)
 $pendingAt=$handlerSource.IndexOf('if(j.Pending.Length>0&&action!="crimeResume")',[StringComparison]::Ordinal)
 if($openAt -lt 0 -or $startAt -lt 0 -or $pendingAt -lt 0 -or $openAt -gt $pendingAt -or $startAt -gt $pendingAt){throw 'Crime navigation must remain available before the unresolved-action guard.'}
+$oldRestartGuard='if(action=="crimeResume"&&j.Pending.Length>0&&(!_crimeLoopTabs.TryGetValue(profile,out var pendingTab)||pendingTab!=tab))'
+if($handlerSource.Contains($oldRestartGuard)){throw 'A saved pending action must be recoverable after an app restart.'}
+$identityCheck=$handlerSource.IndexOf('var pendingPage=await CrimeJs<CrimeReading>',[StringComparison]::Ordinal)
+$receiptCheck=$handlerSource.IndexOf('await VerifyCrimeResult(profile,tab,j,key)',[StringComparison]::Ordinal)
+if($identityCheck -lt 0 -or $receiptCheck -lt 0 -or $identityCheck -gt $receiptCheck){throw 'Torn account identity must be rechecked before pending receipt recovery.'}
 $project=Join-Path $env:TEMP ('CommanderCrimeTests'+[guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $project | Out-Null
 Copy-Item (Join-Path $PSScriptRoot 'CrimeLoop.cs') $project
