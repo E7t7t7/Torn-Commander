@@ -83,8 +83,8 @@ public sealed partial class MainForm {
     SaveCrime(profile,j);return;
    }
    if(!nerveFallbackChecked&&DateTime.UtcNow>=nerveFallbackAt){
-    nerveFallbackChecked=true;var expected=j.PendingChoice?.Cost??0;var before=j.PendingNerveBefore;
-    if(expected>0&&before.HasValue){
+    nerveFallbackChecked=true;var expected=j.PendingChoice?.Cost??0;var before=j.PendingNerveBefore??j.AvailableNerve;
+    if(expected>0){
      try{
       using var bars=JsonDocument.Parse(await _api.FetchEndpointAsync("user/bars",key,fresh:true));
       int after=bars.RootElement.GetProperty("bars").GetProperty("nerve").GetProperty("current").GetInt32();
