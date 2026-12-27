@@ -31,7 +31,6 @@ public sealed partial class MainForm {
    }
    if(_crimeLoopBusy)throw new InvalidDataException("A crime session is already checking an action.");
    var options=request.TryGetProperty("options",out var o)?JsonSerializer.Deserialize<CrimeLoopOptions>(o.GetRawText(),new JsonSerializerOptions{PropertyNameCaseInsensitive=true})??j.Options:j.Options;options.Validate();
-   if(j.Pending.Length>0&&action!="crimeResume")throw new InvalidDataException("A previous action is unverified. Resume to check its receipt or review Torn before clearing it.");
    if(action=="crimeResume")options=j.Options;
    if(j.Options.Crime!=options.Crime)j.LastSkill=null;j.Options=options;
    if(action=="crimeOpen"){var url=TornRoutes.Crimes+"#/"+options.Crime;if(Active()==null)await AddBrowserTabAsync(url);else NavigateActive(url);j.Note="Crime page opened. Select a burglary property or hustling game if needed. Preview is optional; Start session scans the live page.";SaveCrime(profile,j);return;}
@@ -40,6 +39,8 @@ public sealed partial class MainForm {
     var onCrimePage=current!=null&&current.Scheme=="https"&&TornRoutes.IsTornHost(current.Host)&&current.AbsolutePath=="/page.php"&&System.Web.HttpUtility.ParseQueryString(current.Query).Get("sid")?.Equals("crimes",StringComparison.OrdinalIgnoreCase)==true;
     if(!onCrimePage){var url=TornRoutes.Crimes+"#/"+options.Crime;if(active==null)await AddBrowserTabAsync(url);else NavigateActive(url);j.State="paused";j.Note="Opened the selected crime page. Choose a target game/property if required, then press Start session. No nerve was used.";SaveCrime(profile,j);return;}
    }
+   // Opening/navigating is safe even when an earlier action is unresolved. Keep the pending lock for scans and actions after the game page is available.
+   if(j.Pending.Length>0&&action!="crimeResume")throw new InvalidDataException("A previous action is unverified. Resume to check its receipt or review Torn before clearing it.");
    var tab=Active()??throw new InvalidDataException("Open this crime in the game browser.");
    if(action=="crimeResume"&&j.Pending.Length>0&&(!_crimeLoopTabs.TryGetValue(profile,out var pendingTab)||pendingTab!=tab))throw new InvalidDataException("Open the same crime tab to check its pending receipt, or review and clear the interrupted action.");
    _crimeLoopTabs[profile]=tab;_crimeLoopBusy=true;_crimeLoopProfile=profile;_crimeLoopStop=false;

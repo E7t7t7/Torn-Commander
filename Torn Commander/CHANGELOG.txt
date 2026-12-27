@@ -1,3 +1,10 @@
+v0.6.133 - Crime navigation with pending-action recovery
+- “Open selected crime” and Start session can now navigate back to Torn’s crime page even when an older action is unresolved.
+- No pending crime action is retried: scans and crime actions remain blocked until the receipt is checked or the user reviews Torn and clears the pending record.
+- Added a regression check for the navigation-before-pending-lock ordering.
+- Live screen inspection found the stale pending action that caused the current lock. No nerve was spent during inspection.
+- Validation: release workflow builds Windows and runs the crime planner/receipt and navigation-order regression checks.
+
 v0.6.132 - API sync progress, City Map recovery and loss-job release
 - Full API sync now shows per-request progress through account data, expanded sections, Crimes 2.0 categories, company details, and final recommendation rebuild. Cancelling/profile switching now cancels queued API reads cleanly.
 - Manual full sync requests queue behind an active fast refresh instead of disappearing; a queued request for a newly selected profile runs after the old profile sync exits.
