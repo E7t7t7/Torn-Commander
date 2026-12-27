@@ -88,7 +88,7 @@ public sealed partial class MainForm {
      try{
       using var bars=JsonDocument.Parse(await _api.FetchEndpointAsync("user/bars",key,fresh:true));
       int after=bars.RootElement.GetProperty("bars").GetProperty("nerve").GetProperty("current").GetInt32();
-      if(before.Value-after==expected){
+      if(before-after==expected){
        var fallback=new CrimeReceipt{Done=true,Ok=true,Token=j.Pending,Nerve=after,Detailed=false,Note="Torn's nerve balance confirmed this action; the detailed game receipt was missed."};
        CrimeLoopPlanner.Record(j,fallback);j.Note="Action confirmed by the exact nerve cost from Torn. Result details were unavailable, so no earnings or skill reward was recorded.";
        SaveCrime(profile,j);return;
