@@ -42,14 +42,17 @@ public sealed partial class MainForm {
    // Opening/navigating is safe even when an earlier action is unresolved. Keep the pending lock for scans and actions after the game page is available.
    if(j.Pending.Length>0&&action!="crimeResume")throw new InvalidDataException("A previous action is unverified. Resume to check its receipt or review Torn before clearing it.");
    var tab=Active()??throw new InvalidDataException("Open this crime in the game browser.");
-   if(action=="crimeResume"&&j.Pending.Length>0&&(!_crimeLoopTabs.TryGetValue(profile,out var pendingTab)||pendingTab!=tab))throw new InvalidDataException("Open the same crime tab to check its pending receipt, or review and clear the interrupted action.");
    _crimeLoopTabs[profile]=tab;_crimeLoopBusy=true;_crimeLoopProfile=profile;_crimeLoopStop=false;
    try{
     var key=CredentialManager.LoadApiKey(profile)??throw new InvalidDataException("Save this account's Torn API key first.");
     using var owner=JsonDocument.Parse(await _api.FetchEndpointAsync("user/profile",key,fresh:true));j.Player=owner.RootElement.GetProperty("profile").GetProperty("id").GetInt32();j.PlayerName=owner.RootElement.GetProperty("profile").GetProperty("name").GetString()??"";
     string code=await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory,"BundledScripts","Torn_Crime_Loop.js"));
     await tab.ExecuteScriptAsync(code);
-    if(j.Pending.Length>0)await VerifyCrimeResult(profile,tab,j,key);
+    if(j.Pending.Length>0){
+     var pendingPage=await CrimeJs<CrimeReading>(tab,"window.__tcCrimeLoop.read("+JsonSerializer.Serialize(options.Crime)+","+j.Player+","+JsonSerializer.Serialize(j.PlayerName)+")");
+     if(!pendingPage.Ok||pendingPage.Owner!=j.Player)throw new InvalidDataException(pendingPage.Note.Length>0?pendingPage.Note:"Selected Torn account could not be verified for the pending action.");
+     await VerifyCrimeResult(profile,tab,j,key);
+    }
     using var bars=JsonDocument.Parse(await _api.FetchEndpointAsync("user/bars",key,fresh:true));j.AvailableNerve=bars.RootElement.GetProperty("bars").GetProperty("nerve").GetProperty("current").GetInt32();
     _crimeLoopReading=await CrimeJs<CrimeReading>(tab,"window.__tcCrimeLoop.read("+JsonSerializer.Serialize(options.Crime)+","+j.Player+","+JsonSerializer.Serialize(j.PlayerName)+")");
     if(!_crimeLoopReading.Ok)throw new InvalidDataException(_crimeLoopReading.Note);
