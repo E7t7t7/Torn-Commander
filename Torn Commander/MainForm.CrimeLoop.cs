@@ -64,7 +64,7 @@ public sealed partial class MainForm {
      j.Pending=Guid.NewGuid().ToString("N");j.PendingChoice=next;j.PendingNerveBefore=j.AvailableNerve;j.Note="Next: "+next.Action+" â€” "+next.Target+" ("+next.Cost+" nerve). Waiting for one result.";SaveCrime(profile,j);
      var ack=await CrimeJs<CrimeReceipt>(tab,"window.__tcCrimeLoop.start("+JsonSerializer.Serialize(j.Pending)+","+JsonSerializer.Serialize(options.Crime)+","+j.Player+","+JsonSerializer.Serialize(next.Key)+","+JsonSerializer.Serialize(j.PlayerName)+")");
      if(!ack.Ok)throw new InvalidDataException(ack.Note);
-     await VerifyCrimeResult(profile,tab,j);
+     await VerifyCrimeResult(profile,tab,j,key);
      if(j.State=="paused")break;
      await Task.Delay(650);
     }
