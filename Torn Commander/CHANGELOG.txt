@@ -1,7 +1,7 @@
 v0.6.135 - Recover crime actions safely after update restarts
 - Before checking a saved pending action after an app restart, Commander re-verifies that the active Torn tab belongs to the selected account.
 - The exact nerve-cost fallback can now recover the prior pending action after restart without clicking it again.
-- Validation: Windows build and crime-loop regression checks are running in the release workflow.
+- Validation: .NET 8 Windows build and crime-loop regression checks passed locally; release workflow is also running.
 
 v0.6.134 - Crime receipt recovery after missed game responses
 - If Torn’s passive crime response hook misses a result, Commander checks the selected account’s official nerve balance once after three seconds.
