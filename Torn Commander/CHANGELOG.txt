@@ -2,7 +2,7 @@ v0.6.134 - Crime receipt recovery after missed game responses
 - If Torn’s passive crime response hook misses a result, Commander checks the selected account’s official nerve balance once after three seconds.
 - Continues only when the balance fell by exactly the pending action cost; it never repeats the click and leaves the action pending if the check is ambiguous or fails.
 - Nerve-confirmed actions are counted, but their unknown cash/skill outcomes are excluded from optimization history.
-- Validation: source-level changes reviewed; Windows build and live loop verification remain pending.
+- Validation: Windows .NET 8 build and crime-loop regression checks passed. Live in-game loop verification remains pending.
 
 v0.6.133 - Crime navigation with pending-action recovery
 - “Open selected crime” and Start session can now navigate back to Torn’s crime page even when an older action is unresolved.
