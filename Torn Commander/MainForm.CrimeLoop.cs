@@ -27,7 +27,7 @@ public sealed partial class MainForm {
    if(action=="crimeClear"){
     if(_crimeLoopBusy)throw new InvalidDataException("Pause and wait for the current action first.");
     if(_crimeLoopTabs.TryGetValue(profile,out var recoveryTab)&&_browserTabObjects.Contains(recoveryTab))await recoveryTab.ExecuteScriptAsync("window.__tcCrimeLoop?.acknowledge("+JsonSerializer.Serialize(j.Pending)+")");
-    j.Pending="";j.PendingChoice=null;j.State="paused";j.Note="Interrupted action cleared after your review. A fresh session is required.";SaveCrime(profile,j);return;
+    j.Pending="";j.PendingChoice=null;j.PendingNerveBefore=null;j.State="paused";j.Note="Interrupted action cleared after your review. A fresh session is required.";SaveCrime(profile,j);return;
    }
    if(_crimeLoopBusy)throw new InvalidDataException("A crime session is already checking an action.");
    var options=request.TryGetProperty("options",out var o)?JsonSerializer.Deserialize<CrimeLoopOptions>(o.GetRawText(),new JsonSerializerOptions{PropertyNameCaseInsensitive=true})??j.Options:j.Options;options.Validate();
@@ -49,7 +49,7 @@ public sealed partial class MainForm {
     using var owner=JsonDocument.Parse(await _api.FetchEndpointAsync("user/profile",key,fresh:true));j.Player=owner.RootElement.GetProperty("profile").GetProperty("id").GetInt32();j.PlayerName=owner.RootElement.GetProperty("profile").GetProperty("name").GetString()??"";
     string code=await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory,"BundledScripts","Torn_Crime_Loop.js"));
     await tab.ExecuteScriptAsync(code);
-    if(j.Pending.Length>0)await VerifyCrimeResult(profile,tab,j);
+    if(j.Pending.Length>0)await VerifyCrimeResult(profile,tab,j,key);
     using var bars=JsonDocument.Parse(await _api.FetchEndpointAsync("user/bars",key,fresh:true));j.AvailableNerve=bars.RootElement.GetProperty("bars").GetProperty("nerve").GetProperty("current").GetInt32();
     _crimeLoopReading=await CrimeJs<CrimeReading>(tab,"window.__tcCrimeLoop.read("+JsonSerializer.Serialize(options.Crime)+","+j.Player+","+JsonSerializer.Serialize(j.PlayerName)+")");
     if(!_crimeLoopReading.Ok)throw new InvalidDataException(_crimeLoopReading.Note);
@@ -61,7 +61,7 @@ public sealed partial class MainForm {
      if(!_crimeLoopReading.Ok)throw new InvalidDataException(_crimeLoopReading.Note);
      var next=CrimeLoopPlanner.Next(_crimeLoopReading,options,j.History,j.SessionNerve,j.SessionActions,j.AvailableNerve);
      if(next==null){j.State="complete";var suggested=options.Crime=="cracking"?_crimeLoopReading.Choices.Where(c=>!string.IsNullOrEmpty(c.Suggestion)).Select(c=>c.Target+" -> "+c.Suggestion).ToList():new List<string>();j.Note=suggested.Count>0?"Unique helper suggestion available. Review the word in Torn before further brute force. "+string.Join("; ",suggested):_crimeLoopReading.Choices.Count==0&&j.SessionActions==0?"No eligible game or target is open. Select a burglary property or hustling game, then press Start session again. No nerve was used.":"Stopped at your nerve reserve, budget/action limit, or no eligible visible target. Open another target/game and scan if needed.";break;}
-     j.Pending=Guid.NewGuid().ToString("N");j.PendingChoice=next;j.Note="Next: "+next.Action+" â€” "+next.Target+" ("+next.Cost+" nerve). Waiting for one result.";SaveCrime(profile,j);
+     j.Pending=Guid.NewGuid().ToString("N");j.PendingChoice=next;j.PendingNerveBefore=j.AvailableNerve;j.Note="Next: "+next.Action+" â€” "+next.Target+" ("+next.Cost+" nerve). Waiting for one result.";SaveCrime(profile,j);
      var ack=await CrimeJs<CrimeReceipt>(tab,"window.__tcCrimeLoop.start("+JsonSerializer.Serialize(j.Pending)+","+JsonSerializer.Serialize(options.Crime)+","+j.Player+","+JsonSerializer.Serialize(next.Key)+","+JsonSerializer.Serialize(j.PlayerName)+")");
      if(!ack.Ok)throw new InvalidDataException(ack.Note);
      await VerifyCrimeResult(profile,tab,j);
@@ -72,8 +72,8 @@ public sealed partial class MainForm {
    }finally{_crimeLoopBusy=false;SaveCrime(profile,j);}
   }catch(Exception ex){j.State="paused";j.Note=ex is InvalidDataException?ex.Message:"Crime check failed. Check API access or page loading. No pending action was retried.";SaveCrime(profile,j);}
  }
- private async Task VerifyCrimeResult(string profile,BrowserTab tab,CrimeLoopJournal j){
-  var until=DateTime.UtcNow.AddSeconds(25);
+ private async Task VerifyCrimeResult(string profile,BrowserTab tab,CrimeLoopJournal j,string key){
+  var until=DateTime.UtcNow.AddSeconds(25);var nerveFallbackAt=DateTime.UtcNow.AddSeconds(3);bool nerveFallbackChecked=false;
   while(DateTime.UtcNow<until){
    if(profile!=CurrentProfileId||Active()!=tab)throw new InvalidDataException("Account or game tab changed. Pending crime was not repeated.");
    var receipt=await CrimeJs<CrimeReceipt>(tab,"window.__tcCrimeLoop?.get("+JsonSerializer.Serialize(j.Pending)+")");
@@ -82,8 +82,22 @@ public sealed partial class MainForm {
     if(receipt.Critical){j.State="paused";j.Note="Torn reports a critical/blocked result. Review the game before resuming.";}
     SaveCrime(profile,j);return;
    }
+   if(!nerveFallbackChecked&&DateTime.UtcNow>=nerveFallbackAt){
+    nerveFallbackChecked=true;var expected=j.PendingChoice?.Cost??0;var before=j.PendingNerveBefore;
+    if(expected>0&&before.HasValue){
+     try{
+      using var bars=JsonDocument.Parse(await _api.FetchEndpointAsync("user/bars",key,fresh:true));
+      int after=bars.RootElement.GetProperty("bars").GetProperty("nerve").GetProperty("current").GetInt32();
+      if(before.Value-after==expected){
+       var fallback=new CrimeReceipt{Done=true,Ok=true,Token=j.Pending,Nerve=after,Detailed=false,Note="Torn's nerve balance confirmed this action; the detailed game receipt was missed."};
+       CrimeLoopPlanner.Record(j,fallback);j.Note="Action confirmed by the exact nerve cost from Torn. Result details were unavailable, so no earnings or skill reward was recorded.";
+       SaveCrime(profile,j);return;
+      }
+     }catch{}
+    }
+   }
    await Task.Delay(200);
   }
-  throw new InvalidDataException("Crime result was not verified within 25 seconds. No repeat click. Resume checks the same pending receipt; review Torn before clearing it.");
+  throw new InvalidDataException("Crime result was not verified within 25 seconds. Torn's nerve check did not match the one action cost, so no repeat click was made. Resume checks the same pending receipt; review Torn before clearing it.");
  }
 }
