@@ -1,19 +1,78 @@
+v0.6.149 - Enter a suggested letter on the cracking job
+- Preview available actions shows an Enter letter button on each eligible job with a single matching helper word. A stalled letter also shows the button on the affected job.
+- Each click focuses the numbered text field, checks the account and suggestion again, and sends one character. The button waits for the revealed letter or the game's Crack control before offering another letter.
+- Replayed the Neighbor F_ASER case offline with a focus-sensitive editor, delayed letter confirmation, a changed suggestion, an account switch and a double click.
+
+v0.6.148 - Recognize visible helper answers and explain session stops
+- Read numbered game slots across both editable fields and revealed-letter labels, even when only the end slots report the total length.
+- Match partially typed words against the helper's revealed letters. Support periods and underscores from the helper dictionary. Conflicting words or missing slot numbers still block a submission.
+- Give Torn time to enable Crack after the final letter appears. Recheck the original job before submission and send no second input while waiting.
+- Preview shows the helper status per job. An action cap now reports its exact value even if there is nerve left.
+- Verified with local Chromium regression fixtures and the crime planner suite.
+
+v0.6.147 - Use visible cracking suggestions before spending more nerve
+- Read words in the helper's reused status and loading spans. Wait for the helper to refresh after a reveal and pause if its list is unavailable or stale.
+- Use a single matching word from the current job. An optional setting pauses on multiple displayed matches and shows the list for a player decision.
+- History now shows the action, nerve cost and the helper's reason for new cracking decisions.
+- Local Chromium regression covers a seven-nerve brute force replaced by the five-nerve helper path, asynchronous updates and stale suggestions.
+
+v0.6.146 - Finish the selected cracking job after its final letter
+- Keep the original job and suggested answer while Torn replaces the entry control with Crack. Recheck the same row, every visible letter and the enabled button before submitting.
+- Send helper letters only to fields in that row. Save a pending receipt immediately before submission so an interrupted edit can be resumed without waiting for a receipt for an unsubmitted job.
+- Ignore Preview during an active session or unresolved receipt. Preserve the receipt and session counters from older versions.
+- Regression checked in a local Chromium fixture that removes the suggestion panel on the final letter. Planner, dashboard and paste guard tests passed.
+
+v0.6.145 - Recognize dotted Lazy Crimes masks
+- Fixed a mismatch between Lazy Crimes' cached password mask (for example `STARFIR.`) and Torn's blank live slot, which made the scanner announce the answer but discard it before the automated Crack step.
+- Normalize non-alphanumeric source-mask characters as unknown slots, then still validate every live character and the unique candidate before entering or submitting.
+- Added a browser fixture for the exact dotted-mask case and one-click receipt verification.
+- Validation: JS syntax and crime planner tests passed. Browser fixture could not run here because the Playwright package is not installed; the live v0.6.144 page confirmed the diagnosis, and one manual Crack action succeeded (the old session did not record it).
+
+v0.6.144 - Preserve cracking helper suggestions while filling
+- Keep a cached Lazy Crimes suggestion available as Torn's live pattern becomes more specific, but only when the helper's original mask remains compatible with every entered character.
+- Re-filter helper words against current visible slots before entering text or clicking Crack; ambiguous and stale suggestions remain blocked.
+
+v0.6.143 - Native helper text input
+- Cracking helper answers now focus each exact missing Torn slot and use WebView2 Input.insertText for one character at a time. This uses keyboard-style input and never the clipboard or paste event.
+- The Crack control is clicked only after a fresh Torn read confirms every character matches the unique helper suggestion.
+- Validation: pending build and one-action live test.
+
+v0.6.142 - Crime failure detail
+- Surfaces the exact safe failure note from a native crime action when Torn confirms that its helper/control sequence could not complete. The action is not retried automatically.
+- Validation: pending build and one-action diagnosis.
+
+v0.6.141 - Crime receipt identity
+- Bumped the in-page crime receipt bridge to generation 19 so an older injected generation cannot survive an app update.
+- Receipt failures now distinguish an unconfirmed action, mismatched token, and missing saved action details, while retaining the no-duplicate-action lock.
+- Preview returns to idle after finishing its scan instead of leaving the panel marked as checking.
+- Validation: pending build and one-action live receipt test.
+
+v0.6.140 - Crime command completion and recovery
+- Returns an explicit crime command result to the dashboard after the handler finishes, and visible errors when dispatch is rejected.
+- Removed the unbounded wait on the Torn page's old in-page receipt when clearing a reviewed pending action. Each new action uses a unique token, so clearing local recovery state no longer depends on a responsive game page.
+- Validation: pending build and live preview/one-action verification.
+
+v0.6.139 - Crime command bridge diagnostics
+- Crime controls now receive an immediate backend acknowledgement showing the requested and active Commander profiles, separating a dropped WebView command from a stalled Torn/API check.
+- A profile mismatch now reports an explicit error instead of silently ignoring the command; no crime action is started in that case.
+- Validation: pending build and live, non-consuming command-path verification.
+
+v0.6.138 - Crime runner responsiveness and live nerve
+- Crime actions now show immediate in-panel acknowledgement and backend progress before API work begins, so Start and Preview no longer appear inert while the shared API queue is busy.
+- Reuses the saved player identity only within its isolated profile, then verifies that exact identity against the visible Torn account before proceeding.
+- Reads current nerve from Torn's visible sidebar and falls back to the paced API only when the page does not expose a valid value.
+- Bumped the in-page crime script generation so an already-open Torn page receives the updated reader.
+
+v0.6.137 - Crime Start recovery
+- Start session now checks and safely recovers an existing interrupted action receipt before continuing. It does not click the uncertain action again.
+- The pending-action message now names the Resume button as the safe recovery path for other controls.
+- Verified with crime planner tests and a Release build. Browser UI fixture was unavailable because Playwright is not installed.
+
 v0.6.136 - Crime session read timeouts
 - Bound Torn crime API reads, in-page scans/receipt reads, and script injection to eight seconds. A stalled request now releases the session busy lock and reports the exact timed-out step.
 - Any action that might already have been dispatched remains pending and is never clicked again automatically; Resume checks the existing receipt, while explicit review/clear remains available.
 - Added a regression guard requiring bounded waits on all three crime runner read paths.
 - Validation: crime planner and static recovery tests plus a Windows-targeted build.
-
-v0.6.135 - Recover crime actions safely after update restarts
-- Before checking a saved pending action after an app restart, Commander re-verifies that the active Torn tab belongs to the selected account.
-- The exact nerve-cost fallback can now recover the prior pending action after restart without clicking it again.
-- Validation: .NET 8 Windows build and crime-loop regression checks passed locally; release workflow is also running.
-
-v0.6.134 - Crime receipt recovery after missed game responses
-- If Torn’s passive crime response hook misses a result, Commander checks the selected account’s official nerve balance once after three seconds.
-- Continues only when the balance fell by exactly the pending action cost; it never repeats the click and leaves the action pending if the check is ambiguous or fails.
-- Nerve-confirmed actions are counted, but their unknown cash/skill outcomes are excluded from optimization history.
-- Validation: Windows .NET 8 build and crime-loop regression checks passed. Live in-game loop verification remains pending.
 
 v0.6.133 - Crime navigation with pending-action recovery
 - “Open selected crime” and Start session can now navigate back to Torn’s crime page even when an older action is unresolved.

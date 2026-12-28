@@ -1,10 +1,10 @@
 // Native visible controls only. Passive receipts; never constructs crime requests.
 (()=>{
 'use strict';
-if(window.__tcCrimeLoop?.version===17)return true;
+if(window.__tcCrimeLoop?.version===26){window.__tcCrimeLoop.beginScan();return true;}
 const clean=x=>String(x||'').replace(/\s+/g,' ').trim(),visible=e=>!!e&&e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden',
 label=e=>clean(e.getAttribute('aria-label')||e.getAttribute('title')||e.textContent||e.value);
-const jobs=new Map();let active=null,selfName="";
+const jobs=new Map();let active=null,selfName="",draft=null;
 function valid(crime){const u=new URL(location.href);return u.protocol==='https:'&&['www.torn.com','torn.com'].includes(u.hostname)&&u.searchParams.get('sid')==='crimes'&&u.hash.toLowerCase().includes('/'+crime)&&!document.hidden&&!/just a moment|verify.*human|security check/i.test(document.title);}
   const sameMedicalName=(text,name)=>clean(text).replace(/\s*:\s*/g,':').toLowerCase()===clean(name).replace(/\s*:\s*/g,':').toLowerCase();
   function identity(){
@@ -49,10 +49,69 @@ function valid(crime){const u=new URL(location.href);return u.protocol==='https:
     return{owner,strategy:conflict?'conflicting-account-fields':pageAccounts.size?'page-account':labeled.size?'name-field':named.size?'sidebar-name':uniqueSidebar?'sidebar-unique':'unavailable',pageAccountIds:[...pageAccounts],labeledIds:[...labeled],sidebarIds:[...sidebar],excludedChatIds:[...chatIds]};
   }
 
+// The helper refreshes on an 800 ms timer and fills its result spans asynchronously.
+const helperObservations=new WeakMap();
+function helperForJob(card,pattern,revealed,known,editingToken){
+ const waiting=reason=>({word:'',pending:true,note:reason});
+ const ready=(word,note)=>({word,pending:false,note});
+ if(!pattern.length)return waiting('Cannot read the letter slots on this job.');
+ if(!pattern.includes('*'))return ready('','All letters are revealed.');
+ if(!known)return ready('','Reveal the first letter to get suggestions.');
+ const panel=card.querySelector('.__crackhelp_panel');
+ if(!panel)return waiting('Waiting for Simple Cracking Helper to show suggestions for this job.');
+ const mask=(panel.dataset.pattern||'').toUpperCase();
+ const matchesMask=p=>p.length===mask.length&&[...mask].every((ch,i)=>ch===p[i]||(ch==='.'&&p[i]==='*'));
+ const spans=[...panel.querySelectorAll('span')].filter(n=>!n.children.length&&visible(n));
+ const texts=spans.map(n=>clean(n.textContent).toUpperCase()).filter(Boolean);
+ const words=[...new Set(texts.filter(t=>/^[A-Z0-9_.]+$/.test(t)&&t.length===pattern.length))];
+ const fits=word=>word.length===pattern.length&&[...pattern].every((ch,i)=>ch==='*'||ch===word[i]);
+ // As Commander enters an already selected answer, the panel can retain its older mask.
+ if(draft?.card===card&&draft.token===editingToken&&fits(draft.word)&&words.includes(draft.word))
+  return ready(draft.word,'Filling the selected helper answer.');
+ // The helper builds its mask from textContent. Letters already in editable
+ // inputs are visible in Torn but need not be present in the helper mask.
+ if(!matchesMask(pattern)&&!matchesMask(revealed))return waiting('Waiting for suggestions for the newly revealed letters.');
+ if(words.some(w=>!fits(w)))return waiting('The helper is still showing words for the previous letters.');
+ if(words.length===1){
+  if(Number(localStorage.getItem('crack_max_suggestions_size'))===1)
+   return waiting('The helper shows '+words[0]+', but its display limit is 1. Raise Max. Suggestions above 1 to check for other matches.');
+  return ready(words[0],'One matching helper word: '+words[0]+'.');
+ }
+ const noMatches=texts.length===1&&texts[0]==='(NO MATCHES)';
+ if(!words.length&&!noMatches)return waiting('Waiting for the helper dictionary to return matches.');
+ const stamp=JSON.stringify([pattern,texts]);
+ let previous=helperObservations.get(card);
+ if(previous?.stamp!==stamp){previous={stamp,at:performance.now()};helperObservations.set(card,previous);}
+ if(performance.now()-previous.at<1100)return waiting('Checking for updated helper matches before spending 7 nerve.');
+ return {...ready('',noMatches?'The helper reports no matches.':words.length+' matching helper words shown.'),words};
+}
+function slotLabel(node){
+ return clean(node.getAttribute('aria-label')||node.getAttribute('title')).match(/^(?:([A-Z0-9_.]),\s*)?Slot\s+(\d+)(?:\s+of\s+(\d+))?(?:,|$)/i);
+}
+function jobSlots(card){
+ const native=[...card.querySelectorAll('[class*="charSlot__"]:not([class*="charSlotDummy"])')];
+ if(native.length)return native;
+ const slots=new Map(),totals=new Set();
+ for(const node of card.querySelectorAll('[aria-label],[title]')){
+  const match=slotLabel(node);
+  if(!match||!visible(node))continue;
+  const index=Number(match[2]),previous=slots.get(index);
+  if(match[3])totals.add(Number(match[3]));
+  if(previous&&!previous.contains(node)&&!node.contains(previous))return [];
+  if(!previous||node.contains(previous))slots.set(index,node);
+ }
+ if(totals.size!==1)return [];
+ const [total]=totals;
+ if(total<1||total>16||slots.size!==total)return [];
+ const ordered=Array.from({length:total},(_,i)=>slots.get(i+1));
+ return ordered.every(Boolean)?ordered:[];
+}
+function slotField(slot){
+ return slot.matches('input,textarea')?slot:slot.querySelector('input:not([type="hidden"]),textarea');
+}
 function slotValue(slot){
- const field=slot.matches('input,textarea')?slot:slot.querySelector('input:not([type="hidden"]),textarea');
- const value=clean(field?.value||slot.textContent).toUpperCase();
- return /^[A-Z0-9]$/.test(value)?value:'';
+ const value=clean(slotField(slot)?.value||slotLabel(slot)?.[1]||slot.textContent).toUpperCase();
+ return /^[A-Z0-9_.]$/.test(value)?value:'';
 }
 function owner(){return identity().owner;}
 function controls(root,includeDisabled=false){return [...root.querySelectorAll('button,[role="button"],input[type="button"],input[type="submit"]')].filter(e=>visible(e)&&(includeDisabled||!e.disabled&&e.getAttribute('aria-disabled')!=='true'&&!/disabled/.test(e.className)));}
@@ -72,7 +131,7 @@ function percent(e,name){
  if(values.length)return ['suspicion','heat','temperature'].includes(name)?Math.max(...values):Math.min(...values);
  const m=clean(e.textContent).match(new RegExp(name+'\\s*[:\\-]?\\s*(\\d+(?:\\.\\d+)?)\\s*%','i'));return m?Number(m[1]):null;
 }
-function read(crime,expected,name){
+function read(crime,expected,name,editingToken){
  if(name!==undefined)selfName=clean(name);
  const account=identity(),fail=note=>({ok:false,note,owner:account.owner||0,crime,choices:[]});
  if(!valid(crime))return fail(document.hidden?'The game tab is hidden. Select the game tab and retry.':'Open '+crime+' in this accountÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¾ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¾ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¾ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¾ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¾ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢s game browser, wait for Torn to load, then Scan controls.');
@@ -80,9 +139,13 @@ function read(crime,expected,name){
  if(account.owner!==expected)return fail('Wrong game account: Torn shows '+account.owner+'; the selected profile expects '+expected+'. Switch the game account before running.');
  const root=document.querySelector('.crime-root')||document.querySelector('#react-root');if(!root||root.querySelector('[class*="loader___"]'))return {ok:false,note:'Crime page is still loading.',choices:[]};
  if(crime==='cracking'){const missing=clean(root.textContent).match(/(?:Personal Computer or Laptop|Introduction to Computing(?: module)?) required/gi);if(missing?.length)return fail('Cracking is unavailable on this account: '+[...new Set(missing)].join('; ')+'. Complete these prerequisites in Torn first.');}
- if(/you are (?:in jail|in hospital)|not enough nerve|insufficient nerve/i.test(clean(root.textContent)))return {ok:false,note:'Torn reports a blocked state or insufficient nerve.',choices:[]};
+  if(/you are (?:in jail|in hospital)|not enough nerve|insufficient nerve/i.test(clean(root.textContent)))return {ok:false,note:'Torn reports a blocked state or insufficient nerve.',choices:[]};
+  const nerveScope=document.querySelector('#sidebarroot,#sidebar,[id*="sidebar"]')||document.body;
+  const nerveMatch=clean(nerveScope.innerText||nerveScope.textContent).match(/\bNerve\s*:\s*([\d,]+)/i);
+  const nerveValue=nerveMatch?Number(nerveMatch[1].replace(/,/g,'')):null;
+  const currentNerve=Number.isSafeInteger(nerveValue)&&nerveValue>=0?nerveValue:null;
  if(crime==='cracking'){
-  const choices=[],elements=new Map(),cards=new Map();
+  const choices=[],elements=new Map(),cards=new Map(),patterns=new Map();
   const heat=percent(root,'heat')??percent(root,'temperature');
   for(const b of controls(root,true)){
    const text=label(b),action=/^brute[ -]?force(?:\s*,?\s*\(?7\)?\s*(?:nerve)?)?$/i.test(text)?'brute-force':/^crack(?:\s*,?\s*\(?5\)?\s*(?:nerve)?)?$/i.test(text)?'crack':null;if(!action)continue;
@@ -93,17 +156,12 @@ function read(crime,expected,name){
    if(!card||card===root)continue;
    const head=card.querySelector('span[class*="type__"],h2,h3,h4,[class*="title"],[class*="name"]'),name=clean(head?.textContent)||'Job';
    if(!cards.has(card))cards.set(card,cards.size+1);const id=card.getAttribute('data-job-id')||card.getAttribute('data-id')||String(cards.get(card)),target=name+' #'+id;
-   let slots=[...card.querySelectorAll('[class*="charSlot__"]:not([class*="charSlotDummy"])')];
-   if(!slots.length){
-    const fields=[...card.querySelectorAll('input:not([type="hidden"]),textarea,[contenteditable="true"],[role="textbox"]')].filter(visible);
-    const numbered=fields.map(n=>({n,index:Number(label(n).match(/\bslot\s+(\d+)\s+of\s+\d+/i)?.[1])})).filter(x=>x.index>0).sort((a,b)=>a.index-b.index);
-    if(numbered.length&&numbered.every((x,i)=>x.index===i+1))slots=numbered.map(x=>x.n);
-   }
+   const slots=jobSlots(card);
    const pattern=slots.map(n=>slotValue(n)||'*').join('');
+   const revealed=slots.map(n=>{const f=slotField(n);return f&&!f.readOnly&&!f.disabled?'*':slotValue(n)||'*';}).join('');
    const known=slots.length?slots.length-(pattern.match(/\*/g)||[]).length:0;
-   const panel=card.querySelector('.__crackhelp_panel');
-   const suggestions=panel&&panel.dataset.pattern?.toUpperCase()===pattern?[...new Set([...panel.querySelectorAll('[data-kind="sug"]')].map(n=>clean(n.textContent).toUpperCase()).filter(w=>w.length===pattern.length&&[...pattern].every((ch,i)=>ch==='*'||ch===w[i])) )]:[];
-   const suggestion=suggestions.length===1?suggestions[0]:'';
+   const helper=helperForJob(card,pattern,revealed,known,editingToken);
+   const suggestion=helper.word;
     const editable=[...card.querySelectorAll('input:not([type="hidden"]),textarea,[contenteditable="true"],[role="textbox"]')].filter(n=>visible(n)&&!n.disabled&&!n.readOnly);
     const slotInputs=slots.map((slot,i)=>{
      const direct=editable.find(e=>e===slot||slot.contains(e)||e.contains(slot));
@@ -114,14 +172,14 @@ function read(crime,expected,name){
      return visible(slot)&&/\bcharSlot(?:__|___)/.test(String(slot.className))?slot:null;
     });
     const canEnter=!!suggestion&&slots.length>0&&slots.every((n,i)=>pattern[i]!=='*'||!!slotInputs[i]);
-   if(action==='crack'&&canEnter&&pattern.includes('*'))continue;
-   if(action==='crack'&&(b.disabled||b.getAttribute('aria-disabled')==='true'||/disabled/.test(b.className)))continue;
+   if(!(canEnter&&pattern.includes('*'))&&(b.disabled||b.getAttribute('aria-disabled')==='true'||/disabled/.test(b.className)))continue;
    const plannedAction=canEnter&&pattern.includes('*')?'enter-and-crack':action;
    const started=action==='crack'||known>0;
    const key=plannedAction+'|'+target;if(elements.has(key))continue;
-   choices.push({key,action:plannedAction,target,cost:plannedAction==='brute-force'?7:5,known:slots.length?known:null,length:slots.length||null,suggestion,started,dangerous:/overheated|too hot|locked out|unavailable/i.test(clean(card.textContent))});elements.set(key,plannedAction==='enter-and-crack'?{card,slots,editable,slotInputs,suggestion,target}:b);
+   patterns.set(key,pattern);
+   choices.push({key,action:plannedAction,target,cost:plannedAction==='brute-force'?7:5,known:slots.length?known:null,length:slots.length||null,suggestion,helperPending:helper.pending,helperWords:helper.words||[],helperNote:helper.note,started,dangerous:/overheated|too hot|locked out|unavailable/i.test(clean(card.textContent))});elements.set(key,plannedAction==='enter-and-crack'?{card,slots,editable,slotInputs,suggestion,target}:b);
   }
-  return {ok:true,owner:expected,crime,heat,choices,elements,note:choices.length?'Cracking jobs scanned. '+choices.filter(c=>c.suggestion).map(c=>c.target+': '+c.suggestion).join('; ')+' Check the helper suggestions before further brute force.':'No supported cracking controls are visible. Expand a job, check prerequisites and scan again.'};
+  return {ok:true,owner:expected,crime,heat,nerve:currentNerve,choices,elements,patterns,note:choices.length?[...new Set(choices.map(c=>c.target+' — '+c.helperNote))].join(' | '):'No supported cracking controls are visible. Expand a job, check prerequisites and scan again.'};
  }
  const choices=[],elements=new Map(),actions=crime==='burglary'?{scout:/^scout(?:\s*,?\s*(?:3|\(3\))\s*(?:nerve)?)?$/i,case:/^case(?:\s*,?\s*(?:2|\(2\))\s*(?:nerve)?)?$/i,burglarize:/^(?:burglar(?:ize|ise)|burgle)(?:\s*,?\s*(?:6|\(6\))\s*(?:nerve)?)?$/i}:{gather:/^gather(?: audience(?: members)?)?(?:\s*,?\s*(?:4|\(4\))\s*(?:nerve)?)?$/i,demo:/^demo(?:nstrate)?(?:\s*,?\s*(?:2|\(2\))\s*(?:nerve)?)?$/i,win:/^(?:win(?:ning)?|hustle)(?:\s*,?\s*(?:2|\(2\))\s*(?:nerve)?)?$/i};
  for(const b of controls(root,crime==='burglary')){
@@ -139,7 +197,7 @@ function read(crime,expected,name){
   const c={key,action,target,cost:action==='scout'?3:action==='burglarize'?6:action==='gather'?4:2,confidence,interest:percent(card,'interest')??percent(root,'interest'),suspicion:percent(card,'suspicion')??percent(root,'suspicion'),dangerous:b.disabled||b.getAttribute('aria-disabled')==='true'||/disabled/.test(b.className)||/too dangerous|temporarily unavailable/i.test(clean(card.textContent))};
   choices.push(c);elements.set(key,b);
  }
- return {ok:true,owner:expected,crime,choices,note:choices.length?'Visible crime controls scanned. '+choices.map(c=>c.action+' '+c.target+' (confidence '+(c.confidence??'unknown')+')').join('; '):'No eligible named controls are currently available. Check nerve, page loading and target requirements.',elements};
+ return {ok:true,owner:expected,crime,nerve:currentNerve,choices,note:choices.length?'Visible crime controls scanned. '+choices.map(c=>c.action+' '+c.target+' (confidence '+(c.confidence??'unknown')+')').join('; '):'No eligible named controls are currently available. Check nerve, page loading and target requirements.',elements};
 }
 function receipt(url,data,token){
  if(!active||!token||token!==active)return;let u;try{u=new URL(url,location.href);}catch{return;}
@@ -156,43 +214,159 @@ const original=window.fetch;window.fetch=function(...args){const url=args[0]?.ur
 const open=XMLHttpRequest.prototype.open,send=XMLHttpRequest.prototype.send;
 XMLHttpRequest.prototype.open=function(method,url,...rest){this.__tcCrimeUrl=url;return open.call(this,method,url,...rest);};
 XMLHttpRequest.prototype.send=function(...args){const token=active,url=this.__tcCrimeUrl;if(token&&attempt(url))this.addEventListener('load',()=>{try{receipt(this.responseURL||url,this.responseType==='json'?this.response:JSON.parse(this.responseText),token);}catch{}},{once:true});return send.apply(this,args);};
-window.__tcCrimeLoop={version:17,read:(crime,expected,name)=>{const r=read(crime,expected,name);delete r.elements;return r;},start:(token,crime,expected,key,name)=>{
+function completedButton(board,token,word){
+ if(!draft||draft.token!==token||draft.word!==word||!draft.card.isConnected)return null;
+ const choice=board.choices.find(c=>c.action==='crack'&&c.target===draft.target&&c.length===word.length&&c.known===c.length);
+ const button=choice&&board.elements.get(choice.key);
+ if(!button||!draft.card.contains(button)||button.disabled||button.getAttribute('aria-disabled')==='true')return null;
+ return board.patterns?.get(choice.key)===word?button:null;
+}
+// Suggestions here are acted on only by a click on the visible job. Re-read the
+// account, helper and numbered slot on the click and again after focus (React
+// may replace the editor on focus). There is no window-wide keyboard fallback.
+const letterPrompts=new Set();
+const sentLetters=new WeakMap();
+let firstScan=true;
+function clearLetterPrompts(){for(const prompt of letterPrompts)prompt.remove();letterPrompts.clear();}
+function openLetterEditor(entry,index){
+ const slot=entry.slots[index],field=slotField(slot);
+ if(!(field instanceof HTMLInputElement)||field.type!=='text'||field.disabled||field.readOnly||
+    !visible(field)||!entry.card.contains(field)||slotValue(slot))return null;
+ const position=slotLabel(field)||slotLabel(slot);
+ if(position&&Number(position[2])!==index+1)return null;
+ if(/\b(?:layer|encrypt)/i.test(label(field))&&!/no encryption/i.test(label(field)))return null;
+ return field;
+}
+function showLetters(crime,expected,name,onlyKey,onlyWord){
+ clearLetterPrompts();
+ const board=read(crime,expected,name);
+ const notes=[];
+ if(board.ok&&crime==='cracking'&&!active)for(const choice of board.choices){
+  if(choice.action!=='enter-and-crack'||choice.dangerous||
+     (onlyKey&&(choice.key!==onlyKey||choice.suggestion!==onlyWord)))continue;
+  const entry=board.elements.get(choice.key),{card}=entry,word=choice.suggestion;
+  const index=entry.slots.findIndex(slot=>!slotValue(slot));
+  if(index<0||!openLetterEditor(entry,index))continue;
+  const ch=word[index],caption='Enter '+ch+' in slot '+(index+1);
+  const prompt=document.createElement('div'),button=document.createElement('button');
+  letterPrompts.add(prompt);prompt.setAttribute('data-commander-letter','');
+  button.type='button';button.textContent=caption;
+  button.style.cssText='margin:4px;padding:5px 10px;border:1px solid #ad91c8;border-radius:4px;background:#402c59;color:white;cursor:pointer';
+  const status=document.createElement('span');status.setAttribute('role','status');
+  prompt.append(button,status);card.append(prompt);
+  const attempt=JSON.stringify([expected,choice.target,word,index]);
+  function lock(note){button.disabled=true;status.textContent=note;}
+  if(sentLetters.get(card)===attempt){
+   lock('Already sent. Check this slot in Torn.');continue;
+  }
+  notes.push(choice.target+' ('+word+'): '+caption+'.');
+  function currentField(){
+   if(!prompt.isConnected||active)return null;
+   const current=read(crime,expected,name);
+   const match=current.choices.find(c=>c.key===choice.key&&c.suggestion===word&&!c.dangerous);
+   const fresh=match&&current.elements.get(choice.key);
+   return fresh?.card===card&&fresh.slots.length===word.length?openLetterEditor(fresh,index):null;
+  }
+  button.addEventListener('click',event=>{
+   event.preventDefault();event.stopPropagation();
+   if(!event.isTrusted||button.disabled)return;
+   const field=currentField();
+   if(!field){lock('The job changed. Preview the available actions again.');return;}
+   field.focus({preventScroll:true});
+   if(document.activeElement!==field||currentField()!==field){
+    lock('The slot changed while opening. Preview the available actions again.');return;
+   }
+   sentLetters.set(card,attempt);lock('Sent '+ch+'. Waiting for Torn.');
+   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,ch);
+   field.dispatchEvent(new InputEvent('input',{data:ch,inputType:'insertText',bubbles:true,composed:true}));
+   const deadline=performance.now()+5000;
+   function observe(){
+    if(!prompt.isConnected)return;
+    if(!valid(crime)||owner()!==expected){prompt.remove();letterPrompts.delete(prompt);return;}
+    const slots=jobSlots(card),slot=slots[index];
+    const current=read(crime,expected,name);
+    const ready=current.choices.some(c=>c.target===choice.target&&c.action==='crack'&&
+      !c.dangerous&&c.known===word.length&&current.patterns.get(c.key)===word&&card.contains(current.elements.get(c.key)));
+    if(ready){lock('Word complete. Crack is ready.');return;}
+    const editor=slot&&slotField(slot);
+    if(slot&&slots.length===word.length&&slotValue(slot)===ch&&(!editor||editor.disabled||editor.readOnly)){
+     const next=current.choices.find(c=>c.key===choice.key&&c.suggestion===word&&!c.dangerous);
+     if(next){showLetters(crime,expected,name);return;}
+     status.textContent='Letter accepted. Waiting for the helper.';
+    }
+    if(performance.now()<deadline)setTimeout(observe,200);
+    else lock('Check the letter on the game board. Preview again for the next suggestion.');
+   }
+   setTimeout(observe,200);
+  });
+ }
+ board.letterPrompts=notes.length;
+ if(notes.length)board.note=notes.join(' ');
+ delete board.elements;delete board.patterns;return board;
+}
+window.__tcCrimeLoop={version:26,showLetters,clearLetterPrompts,beginScan:()=>{firstScan=true;clearLetterPrompts();},read:(crime,expected,name)=>{
+ if(firstScan){firstScan=false;if(crime==='cracking'&&!active)return showLetters(crime,expected,name);}
+ const r=read(crime,expected,name);delete r.elements;delete r.patterns;return r;
+},prepare:(token,crime,expected,key,name,word)=>{
+ clearLetterPrompts();
+ const fail=note=>({ok:false,done:false,note});
+ if(!token||jobs.has(token)||active)return fail('Another action is awaiting its result.');
+ const board=read(crime,expected,name,token);
+ if(!board.ok)return fail(board.note);
+ // Filling the last slot changes the available action from enter-and-crack to crack.
+ // Keep the original row and answer, even if Torn removes the suggestion panel.
+ if(draft?.token===token&&completedButton(board,token,word))return {ok:true,done:true};
+ if(draft?.token===token&&draft.card.isConnected&&draft.word===word){
+  const slots=jobSlots(draft.card);
+  if(slots.length===word.length&&slots.every((slot,i)=>slotValue(slot)===word[i]))
+   return {ok:true,waiting:true,note:'All letters match. Waiting for Torn to enable Crack.'};
+ }
+ const entry=board.elements.get(key);
+ if(!entry?.card||!word||entry.suggestion!==word)return fail('The suggested word or job changed. Scan the job again.');
+ if(draft?.token!==token)draft={token,card:entry.card,target:entry.target,word,lastSlot:-1};
+ if(entry.card!==draft.card||word!==draft.word)return fail('The original cracking job changed.');
+ const i=entry.slots.findIndex((slot,index)=>slotValue(slot)!==word[index]);
+ if(i<0)return fail('Waiting for the completed job to enable Crack.');
+ if(i===draft.lastSlot&&!slotValue(entry.slots[i])){
+  if(performance.now()-draft.lastInputAt>=2000){
+   const recovery=showLetters(crime,expected,name,key,word);
+   if(recovery.letterPrompts)return fail(recovery.note+' Click the letter button on the job, then resume once Torn accepts it.');
+  }
+  return {ok:true,waiting:true,note:'Waiting for Torn to show '+word[i]+' in slot '+(i+1)+'.'};
+ }
+ if(slotValue(entry.slots[i]))return fail('Torn did not accept the letter in slot '+(i+1)+'. Check the job.');
+ const field=entry.slotInputs[i];
+ if(!field||!entry.card.contains(field)||!visible(field)||field.disabled||field.readOnly)return fail('Slot '+(i+1)+' is unavailable.');
+ draft.lastSlot=i;draft.lastInputAt=performance.now();
+ // Deliver one character to this row's field. No clipboard or window-wide text injection.
+ if(field instanceof HTMLInputElement||field instanceof HTMLTextAreaElement){
+  const prototype=field instanceof HTMLInputElement?HTMLInputElement.prototype:HTMLTextAreaElement.prototype;
+  Object.getOwnPropertyDescriptor(prototype,'value').set.call(field,word[i]);
+  field.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:word[i]}));
+ }else{
+  field.dispatchEvent(new KeyboardEvent('keydown',{key:word[i],bubbles:true,cancelable:true}));
+ }
+ return {ok:true,done:false,slot:i+1};
+},finish:(token,crime,expected,key,name,word)=>{
+ if(jobs.has(token))return {ok:true,dispatched:true,note:'Already dispatched; no duplicate click.'};
+ if(active)return {ok:false,notDispatched:true,note:'Previous action is still awaiting its result.'};
+ const board=read(crime,expected,name,token);
+ const crack=board.ok&&completedButton(board,token,word);
+ if(!crack)return {ok:false,notDispatched:true,note:'The original job, completed answer or Crack button changed. No nerve was spent.'};
+ draft=null;
+ const job={token,crime,owner:expected,done:false,ok:false,note:'Waiting for the native result.'};jobs.set(token,job);active=token;
+ try{crack.scrollIntoView({block:'center'});crack.click();return {ok:true,dispatched:true};}catch{job.done=true;job.note='Dispatch uncertain. Review the game before another action.';active=null;return {ok:false,note:job.note};}
+},start:(token,crime,expected,key,name,word,pauseOnMultipleWords)=>{
+ clearLetterPrompts();
  if(jobs.has(token))return {ok:true,dispatched:true,note:'Already dispatched; no duplicate click.'};
  if(active)return {ok:false,note:'Previous action is still awaiting its result.'};
- const r=read(crime,expected,name),b=r.elements?.get(key);if(!r.ok||!b||(!b.card&&(b.disabled||b.getAttribute('aria-disabled')==='true'||/disabled/.test(b.className))))return {ok:false,note:r.note||'The planned control changed.'};
- if(b.card){
-  // Only fill the exact missing slots for a unique, current helper match.
-  // Wait for Torn to enable its own Crack control before dispatching.
-  const entry=b;
-  const job={token,crime,owner:expected,done:false,ok:false,note:'Entering helper suggestion.'};jobs.set(token,job);active=token;
-  (async()=>{try{
-    for(let i=0;i<entry.slots.length;i++){
-     const slot=entry.slots[i];if(slotValue(slot)===entry.suggestion[i])continue;
-     const input=entry.slotInputs[i];if(!input)throw Error('Slot '+(i+1)+' is not an editable Torn field');
-     input.focus();if(input instanceof HTMLInputElement||input instanceof HTMLTextAreaElement){const proto=input instanceof HTMLInputElement?HTMLInputElement.prototype:HTMLTextAreaElement.prototype;Object.getOwnPropertyDescriptor(proto,'value').set.call(input,entry.suggestion[i]);input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}));}
-     else if(input.isContentEditable||input.getAttribute('role')==='textbox'){input.textContent=entry.suggestion[i];input.dispatchEvent(new InputEvent('input',{bubbles:true,data:entry.suggestion[i],inputType:'insertText'}));}
-     else if(input===slot&&/\bcharSlot(?:__|___)/.test(String(slot.className))){
-      const ch=entry.suggestion[i];if(!/^[A-Z0-9]$/.test(ch))throw Error('Unsupported helper character');
-      slot.click();const init={key:ch,code:/^[A-Z]$/.test(ch)?'Key'+ch:'Digit'+ch,bubbles:true,cancelable:true,composed:true};
-      slot.dispatchEvent(new KeyboardEvent('keydown',init));await new Promise(r=>setTimeout(r,120));
-      if(slotValue(slot)!==ch){slot.dispatchEvent(new KeyboardEvent('keypress',init));await new Promise(r=>setTimeout(r,120));}
-      slot.dispatchEvent(new KeyboardEvent('keyup',init));
-     }
-     else throw Error('Slot '+(i+1)+' is not an editable Torn field');
-     input.blur();await new Promise(r=>setTimeout(r,250));
-     const value=slotValue(entry.slots[i])||clean(input.value).toUpperCase();
-     if(value!==entry.suggestion[i])throw Error('Torn did not accept helper character '+(i+1));
-    }
-    if(!valid(crime)||owner()!==expected||active!==token)throw Error('Account or page changed');
-    const verified=read(crime,expected,name);
-    if(!verified.ok)throw Error(verified.note);
-    const complete=verified.choices.find(c=>c.target===entry.target&&c.action==='crack'&&c.known===c.length&&c.length===entry.suggestion.length);
-    const crack=complete&&verified.elements.get(complete.key);
-    if(!crack||crack.disabled||crack.getAttribute('aria-disabled')==='true')throw Error('Completed helper answer was not verified; review the row');
-    crack.scrollIntoView({block:'center'});crack.click();return;
-  }catch(e){job.note=String(e.message)+'; review the row before retrying.';job.done=true;job.ok=false;active=null;}})();
-  return {ok:true,dispatched:true};
+ const r=read(crime,expected,name),b=r.elements?.get(key);
+ if(crime==='cracking'&&key.startsWith('brute-force|')){
+  const choice=r.choices.find(c=>c.key===key);
+  if(!choice||choice.helperPending||choice.suggestion||(pauseOnMultipleWords&&choice.helperWords.length>1))return {ok:false,notDispatched:true,note:choice?.helperNote||'The helper changed before brute force. Scan the current job again.'};
  }
+ if(!r.ok||!b||(!b.card&&(b.disabled||b.getAttribute('aria-disabled')==='true'||/disabled/.test(b.className))))return {ok:false,note:r.note||'The planned control changed.'};
+ if(b.card)return {ok:false,note:'Use the verified native text-input path for helper suggestions.'};
  const job={token,crime,owner:expected,done:false,ok:false,note:'Waiting for the native result.'};jobs.set(token,job);active=token;
  try{b.scrollIntoView({block:'center'});b.click();return {ok:true,dispatched:true};}catch{job.done=true;job.note='Dispatch uncertain. Review the game before another action.';active=null;return {ok:false,note:job.note};}
 },acknowledge:token=>{if(active===token)active=null;return {cleared:true};},get:token=>jobs.get(token)||{token,done:false,ok:false,note:'Pending result is unavailable on this page. Review before clearing.'}};

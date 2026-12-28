@@ -7,6 +7,7 @@ public sealed class CrimeLoopOptions {
  public int Confidence {get;set;}=70;
  public int Interest {get;set;}=60;
  public int Suspicion {get;set;}=50;
+ public bool PauseOnMultipleWords{get;set;}
  public bool NewCrackingJobs{get;set;}=true;
  public int HeatLimit{get;set;}=90;
  public int Reserve {get;set;}
@@ -24,21 +25,27 @@ public sealed class CrimeChoice {
  public string Key{get;set;}="";public string Action{get;set;}="";public string Target{get;set;}="";
  public int Cost{get;set;}public int? Confidence{get;set;}public int? Interest{get;set;}public int? Suspicion{get;set;}
  public string Suggestion{get;set;}="";public int? Known{get;set;}public int? Length{get;set;}public bool Started{get;set;}
+ public List<string> HelperWords{get;set;}=new();
+ public bool HelperPending{get;set;}
+ public string HelperNote{get;set;}="";
  public bool Dangerous{get;set;}
 }
 public sealed class CrimeReading {
- public bool Ok{get;set;}public string Note{get;set;}="";public int Owner{get;set;}public string Crime{get;set;}="";public int? Heat{get;set;}
+ public bool Ok{get;set;}public string Note{get;set;}="";public int Owner{get;set;}public string Crime{get;set;}="";public int? Heat{get;set;}public int? Nerve{get;set;}
  public List<CrimeChoice> Choices{get;set;}=new();
 }
 public sealed class CrimeReceipt {
+ public bool NotDispatched{get;set;}
  public bool Done{get;set;}public bool Ok{get;set;}public bool Critical{get;set;}public bool Detailed{get;set;}=true;
  public string Note{get;set;}="";public string Token{get;set;}="";public string Result{get;set;}="";
  public int? Nerve{get;set;}public double? Skill{get;set;}public long Cash{get;set;}
  public string Signature{get;set;}="";
 }
+public sealed class CrimeInputStep { public bool Waiting{get;set;} public bool Ok{get;set;}public bool Done{get;set;}public string Character{get;set;}="";public int Slot{get;set;}public string Note{get;set;}=""; }
 public sealed class CrimeObservation {
  public DateTime At{get;set;}=DateTime.UtcNow;public string Crime{get;set;}="";public string Action{get;set;}="";
  public string Target{get;set;}="";public int Nerve{get;set;}public long Cash{get;set;}public double? SkillGain{get;set;}public bool Detailed{get;set;}=true;
+ public string HelperNote{get;set;}="";
  public string Receipt{get;set;}="";
 }
 public sealed class CrimeLoopJournal {
@@ -48,6 +55,12 @@ public sealed class CrimeLoopJournal {
  public string PlayerName{get;set;}="";public int AvailableNerve{get;set;}public int? PendingNerveBefore{get;set;}public double? LastSkill{get;set;}public string State{get;set;}="idle";
 }
 public static class CrimeLoopPlanner {
+ public static string? LimitReason(CrimeLoopJournal j){
+  if(j.SessionActions>=j.Options.ActionLimit)return $"Reached the session limit of {j.Options.ActionLimit} actions.";
+  if(j.SessionNerve>=j.Options.NerveBudget)return $"Used the session budget of {j.Options.NerveBudget} nerve.";
+  if(j.AvailableNerve<=j.Options.Reserve)return $"Reached the nerve reserve of {j.Options.Reserve}.";
+  return null;
+ }
  public static CrimeChoice? Next(CrimeReading board,CrimeLoopOptions options,IEnumerable<CrimeObservation> history,int spent,int done,int nerve) {
   options.Validate();
   if(!board.Ok||board.Crime!=options.Crime||done>=options.ActionLimit)return null;
@@ -77,17 +90,19 @@ public static class CrimeLoopPlanner {
    var rows=history.Where(x=>x.Crime==options.Crime&&x.Action==c.Action&&x.Target==c.Target).TakeLast(50).ToList();
    // A sample is evidence about this local history, not a universal optimum.
    if(options.Goal=="money"&&(rows=rows.Where(x=>x.Detailed).ToList()).Count>=3)return rows.Sum(x=>(double)x.Cash)/Math.Max(1,rows.Sum(x=>x.Nerve));
-   var skills=rows.Where(x=>x.Detailed&&x.SkillGain.HasValue&&x.SkillGain>=0).ToList();
+  var skills=rows.Where(x=>x.Detailed&&x.SkillGain.HasValue&&x.SkillGain>=0).ToList();
    if(options.Goal=="skill"&&skills.Count>=3)return skills.Sum(x=>x.SkillGain!.Value)/Math.Max(1,skills.Sum(x=>x.Nerve));
    return -1; // no invented rewards or XP
   }
   return choices.OrderByDescending(Score).ThenByDescending(c=>c.Confidence??0).ThenBy(c=>c.Cost).ThenBy(c=>c.Key,StringComparer.Ordinal).FirstOrDefault();
  }
  public static void Record(CrimeLoopJournal j,CrimeReceipt receipt){
-  if(!receipt.Done||!receipt.Ok||receipt.Token!=j.Pending||j.PendingChoice==null)throw new InvalidDataException("Crime result does not match the pending action.");
+  if(!receipt.Done||!receipt.Ok)throw new InvalidDataException("Crime result is not confirmed yet; the pending action remains locked.");
+  if(receipt.Token!=j.Pending)throw new InvalidDataException("Torn returned a receipt for a different action token. The pending action remains locked; no repeat click was made.");
+  if(j.PendingChoice==null)throw new InvalidDataException("The saved action details are missing. The pending action remains locked; review Torn before clearing it.");
   if(!j.History.Any(x=>x.Receipt==receipt.Token)){
    var c=j.PendingChoice;double? gain=j.LastSkill.HasValue&&receipt.Skill.HasValue?receipt.Skill-j.LastSkill:null;
-   j.History.Add(new(){Crime=j.Options.Crime,Action=c.Action,Target=c.Target,Nerve=c.Cost,Cash=receipt.Cash,SkillGain=gain,Detailed=receipt.Detailed,Receipt=receipt.Token});
+   j.History.Add(new(){Crime=j.Options.Crime,Action=c.Action,Target=c.Target,HelperNote=c.HelperNote,Nerve=c.Cost,Cash=receipt.Cash,SkillGain=gain,Detailed=receipt.Detailed,Receipt=receipt.Token});
    j.SessionActions++;j.SessionNerve+=Math.Max(c.Cost,receipt.Nerve.HasValue?Math.Max(0,j.AvailableNerve-receipt.Nerve.Value):c.Cost);if(receipt.Nerve.HasValue)j.AvailableNerve=receipt.Nerve.Value;else j.AvailableNerve=Math.Max(0,j.AvailableNerve-c.Cost);
    j.LastSkill=receipt.Skill;
   }
