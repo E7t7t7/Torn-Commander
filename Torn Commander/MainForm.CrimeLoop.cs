@@ -17,8 +17,19 @@ public sealed partial class MainForm {
    evidence="Recommendations rank this account's recent observed skill gain or cash rewards per nerve after three samples. With no history: closest ready burglary target, or gather/demo/win at your thresholds. Cracking prioritizes completed passwords, then started jobs; it does not guess characters or claim guaranteed profits. Cash excludes unpriced loot and is not net profit; confidence is not an exact success chance."};
  }
  private async Task<T> CrimeJs<T>(BrowserTab tab,string expression){
-  var raw=await tab.ExecuteScriptAsync(expression);
+  string? raw;
+  try{raw=await tab.ExecuteScriptAsync(expression).WaitAsync(TimeSpan.FromSeconds(8));}
+  catch(TimeoutException){throw new InvalidDataException("Torn crime page stopped responding. The session was released; any pending action remains unverified and will not be repeated.");}
   return JsonSerializer.Deserialize<T>(raw??"null",new JsonSerializerOptions{PropertyNameCaseInsensitive=true})??throw new InvalidDataException("Crime page did not respond.");
+ }
+ private async Task<string> CrimeApi(string path,string key,string operation){
+  using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(8));
+  try{return await _api.FetchEndpointAsync(path,key,deadline.Token,fresh:true);}
+  catch(OperationCanceledException) when(deadline.IsCancellationRequested){throw new InvalidDataException(operation+" timed out. The session was released; any pending action remains unverified and will not be repeated.");}
+ }
+ private async Task CrimeScript(BrowserTab tab,string code){
+  try{await tab.ExecuteScriptAsync(code).WaitAsync(TimeSpan.FromSeconds(8));}
+  catch(TimeoutException){throw new InvalidDataException("Torn crime page injection timed out. The session was released; no pending action was retried.");}
  }
  private async Task HandleCrimeLoop(string action,JsonElement request){
   string profile=ReadWorkerString(request,"profileId");if(profile!=CurrentProfileId)return;var j=CrimeJournal(profile);
@@ -45,15 +56,15 @@ public sealed partial class MainForm {
    _crimeLoopTabs[profile]=tab;_crimeLoopBusy=true;_crimeLoopProfile=profile;_crimeLoopStop=false;
    try{
     var key=CredentialManager.LoadApiKey(profile)??throw new InvalidDataException("Save this account's Torn API key first.");
-    using var owner=JsonDocument.Parse(await _api.FetchEndpointAsync("user/profile",key,fresh:true));j.Player=owner.RootElement.GetProperty("profile").GetProperty("id").GetInt32();j.PlayerName=owner.RootElement.GetProperty("profile").GetProperty("name").GetString()??"";
+    using var owner=JsonDocument.Parse(await CrimeApi("user/profile",key,"Torn account verification"));j.Player=owner.RootElement.GetProperty("profile").GetProperty("id").GetInt32();j.PlayerName=owner.RootElement.GetProperty("profile").GetProperty("name").GetString()??"";
     string code=await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory,"BundledScripts","Torn_Crime_Loop.js"));
-    await tab.ExecuteScriptAsync(code);
+    await CrimeScript(tab,code);
     if(j.Pending.Length>0){
      var pendingPage=await CrimeJs<CrimeReading>(tab,"window.__tcCrimeLoop.read("+JsonSerializer.Serialize(options.Crime)+","+j.Player+","+JsonSerializer.Serialize(j.PlayerName)+")");
      if(!pendingPage.Ok||pendingPage.Owner!=j.Player)throw new InvalidDataException(pendingPage.Note.Length>0?pendingPage.Note:"Selected Torn account could not be verified for the pending action.");
      await VerifyCrimeResult(profile,tab,j,key);
     }
-    using var bars=JsonDocument.Parse(await _api.FetchEndpointAsync("user/bars",key,fresh:true));j.AvailableNerve=bars.RootElement.GetProperty("bars").GetProperty("nerve").GetProperty("current").GetInt32();
+    using var bars=JsonDocument.Parse(await CrimeApi("user/bars",key,"Torn nerve check"));j.AvailableNerve=bars.RootElement.GetProperty("bars").GetProperty("nerve").GetProperty("current").GetInt32();
     _crimeLoopReading=await CrimeJs<CrimeReading>(tab,"window.__tcCrimeLoop.read("+JsonSerializer.Serialize(options.Crime)+","+j.Player+","+JsonSerializer.Serialize(j.PlayerName)+")");
     if(!_crimeLoopReading.Ok)throw new InvalidDataException(_crimeLoopReading.Note);
     if(action=="crimeScan"){j.Note=_crimeLoopReading.Note+" "+_crimeLoopReading.Choices.Count+" candidate action(s).";SaveCrime(profile,j);return;}
@@ -89,10 +100,10 @@ public sealed partial class MainForm {
     nerveFallbackChecked=true;var expected=j.PendingChoice?.Cost??0;var before=j.PendingNerveBefore??j.AvailableNerve;
     if(expected>0){
      try{
-      using var bars=JsonDocument.Parse(await _api.FetchEndpointAsync("user/bars",key,fresh:true));
+      using var bars=JsonDocument.Parse(await CrimeApi("user/bars",key,"Pending-action nerve check"));
       int after=bars.RootElement.GetProperty("bars").GetProperty("nerve").GetProperty("current").GetInt32();
       if(before-after==expected){
-       var fallback=new CrimeReceipt{Done=true,Ok=true,Token=j.Pending,Nerve=after,Detailed=false,Note="Torn's nerve balance confirmed this action; the detailed game receipt was missed."};
+       var fallback=new CrimeReceipt{Done=true,Ok=true,Token=j.Pending,Nerve=after,Detailed=false,Note="Torn’s nerve balance confirmed this action; the detailed game receipt was missed."};
        CrimeLoopPlanner.Record(j,fallback);j.Note="Action confirmed by the exact nerve cost from Torn. Result details were unavailable, so no earnings or skill reward was recorded.";
        SaveCrime(profile,j);return;
       }
@@ -101,6 +112,7 @@ public sealed partial class MainForm {
    }
    await Task.Delay(200);
   }
-  throw new InvalidDataException("Crime result was not verified within 25 seconds. Torn's nerve check did not match the one action cost, so no repeat click was made. Resume checks the same pending receipt; review Torn before clearing it.");
+  throw new InvalidDataException("Crime result was not verified within 25 seconds. Torn’s nerve check did not match the one action cost, so no repeat click was made. Resume checks the same pending receipt; review Torn before clearing it.");
  }
 }
+
