@@ -9,6 +9,11 @@ if($handlerSource.Contains($oldRestartGuard)){throw 'A saved pending action must
 $identityCheck=$handlerSource.IndexOf('var pendingPage=await CrimeJs<CrimeReading>',[StringComparison]::Ordinal)
 $receiptCheck=$handlerSource.IndexOf('await VerifyCrimeResult(profile,tab,j,key)',[StringComparison]::Ordinal)
 if($identityCheck -lt 0 -or $receiptCheck -lt 0 -or $identityCheck -gt $receiptCheck){throw 'Torn account identity must be rechecked before pending receipt recovery.'}
+if(-not $handlerSource.Contains('ExecuteScriptAsync(expression).WaitAsync(TimeSpan.FromSeconds(8))') -or
+   -not $handlerSource.Contains('CancellationTokenSource(TimeSpan.FromSeconds(8))') -or
+   -not $handlerSource.Contains('ExecuteScriptAsync(code).WaitAsync(TimeSpan.FromSeconds(8))')){
+ throw 'Crime page reads, API reads and script injection must have bounded waits so Start cannot retain the busy lock indefinitely.'
+}
 $project=Join-Path $env:TEMP ('CommanderCrimeTests'+[guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $project | Out-Null
 Copy-Item (Join-Path $PSScriptRoot 'CrimeLoop.cs') $project

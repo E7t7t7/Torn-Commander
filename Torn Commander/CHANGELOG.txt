@@ -1,3 +1,9 @@
+v0.6.136 - Crime session read timeouts
+- Bound Torn crime API reads, in-page scans/receipt reads, and script injection to eight seconds. A stalled request now releases the session busy lock and reports the exact timed-out step.
+- Any action that might already have been dispatched remains pending and is never clicked again automatically; Resume checks the existing receipt, while explicit review/clear remains available.
+- Added a regression guard requiring bounded waits on all three crime runner read paths.
+- Validation: crime planner and static recovery tests plus a Windows-targeted build.
+
 v0.6.135 - Recover crime actions safely after update restarts
 - Before checking a saved pending action after an app restart, Commander re-verifies that the active Torn tab belongs to the selected account.
 - The exact nerve-cost fallback can now recover the prior pending action after restart without clicking it again.
