@@ -1,7 +1,7 @@
 // Native visible controls only. Passive receipts; never constructs crime requests.
 (()=>{
 'use strict';
-if(window.__tcCrimeLoop?.version===26){window.__tcCrimeLoop.beginScan();return true;}
+if(window.__tcCrimeLoop?.version===27){window.__tcCrimeLoop.beginScan();return true;}
 const clean=x=>String(x||'').replace(/\s+/g,' ').trim(),visible=e=>!!e&&e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden',
 label=e=>clean(e.getAttribute('aria-label')||e.getAttribute('title')||e.textContent||e.value);
 const jobs=new Map();let active=null,selfName="",draft=null;
@@ -51,6 +51,7 @@ function valid(crime){const u=new URL(location.href);return u.protocol==='https:
 
 // The helper refreshes on an 800 ms timer and fills its result spans asynchronously.
 const helperObservations=new WeakMap();
+const answeredCards=new WeakMap();
 function helperForJob(card,pattern,revealed,known,editingToken){
  const waiting=reason=>({word:'',pending:true,note:reason});
  const ready=(word,note)=>({word,pending:false,note});
@@ -66,7 +67,7 @@ function helperForJob(card,pattern,revealed,known,editingToken){
  const words=[...new Set(texts.filter(t=>/^[A-Z0-9_.]+$/.test(t)&&t.length===pattern.length))];
  const fits=word=>word.length===pattern.length&&[...pattern].every((ch,i)=>ch==='*'||ch===word[i]);
  // As Commander enters an already selected answer, the panel can retain its older mask.
- if(draft?.card===card&&draft.token===editingToken&&fits(draft.word)&&words.includes(draft.word))
+ if(draft?.card===card&&draft.token===editingToken&&fits(draft.word)&&words.length===1&&words[0]===draft.word&&Number(localStorage.getItem('crack_max_suggestions_size'))!==1)
   return ready(draft.word,'Filling the selected helper answer.');
  // The helper builds its mask from textContent. Letters already in editable
  // inputs are visible in Torn but need not be present in the helper mask.
@@ -145,7 +146,7 @@ function read(crime,expected,name,editingToken){
   const nerveValue=nerveMatch?Number(nerveMatch[1].replace(/,/g,'')):null;
   const currentNerve=Number.isSafeInteger(nerveValue)&&nerveValue>=0?nerveValue:null;
  if(crime==='cracking'){
-  const choices=[],elements=new Map(),cards=new Map(),patterns=new Map();
+  const choices=[],elements=new Map(),cards=new Map(),patterns=new Map(),answers={};
   const heat=percent(root,'heat')??percent(root,'temperature');
   for(const b of controls(root,true)){
    const text=label(b),action=/^brute[ -]?force(?:\s*,?\s*\(?7\)?\s*(?:nerve)?)?$/i.test(text)?'brute-force':/^crack(?:\s*,?\s*\(?5\)?\s*(?:nerve)?)?$/i.test(text)?'crack':null;if(!action)continue;
@@ -162,6 +163,17 @@ function read(crime,expected,name,editingToken){
    const known=slots.length?slots.length-(pattern.match(/\*/g)||[]).length:0;
    const helper=helperForJob(card,pattern,revealed,known,editingToken);
    const suggestion=helper.word;
+   if(suggestion)answers[target]=suggestion;
+   else if(pattern.length&&!pattern.includes('*'))answers[target]=pattern;
+   if(answers[target])answeredCards.set(card,{target,pattern,word:answers[target],head});
+   else {
+    const last=answeredCards.get(card);
+    // Keep a solved job out of the reveal queue during a helper redraw.
+    if(helper.pending&&last?.target===target&&last.head===head&&last.pattern.length===pattern.length&&
+       [...pattern].every((c,i)=>(c==='*'||c===last.word[i])&&(last.pattern[i]==='*'||last.pattern[i]===c)))
+     answers[target]=last.word;
+    else answeredCards.delete(card);
+   }
     const editable=[...card.querySelectorAll('input:not([type="hidden"]),textarea,[contenteditable="true"],[role="textbox"]')].filter(n=>visible(n)&&!n.disabled&&!n.readOnly);
     const slotInputs=slots.map((slot,i)=>{
      const direct=editable.find(e=>e===slot||slot.contains(e)||e.contains(slot));
@@ -179,7 +191,7 @@ function read(crime,expected,name,editingToken){
    patterns.set(key,pattern);
    choices.push({key,action:plannedAction,target,cost:plannedAction==='brute-force'?7:5,known:slots.length?known:null,length:slots.length||null,suggestion,helperPending:helper.pending,helperWords:helper.words||[],helperNote:helper.note,started,dangerous:/overheated|too hot|locked out|unavailable/i.test(clean(card.textContent))});elements.set(key,plannedAction==='enter-and-crack'?{card,slots,editable,slotInputs,suggestion,target}:b);
   }
-  return {ok:true,owner:expected,crime,heat,nerve:currentNerve,choices,elements,patterns,note:choices.length?[...new Set(choices.map(c=>c.target+' — '+c.helperNote))].join(' | '):'No supported cracking controls are visible. Expand a job, check prerequisites and scan again.'};
+  return {ok:true,owner:expected,crime,heat,nerve:currentNerve,choices,elements,patterns,answers,note:choices.length?[...new Set(choices.map(c=>c.target+' — '+c.helperNote))].join(' | '):'No supported cracking controls are visible. Expand a job, check prerequisites and scan again.'};
  }
  const choices=[],elements=new Map(),actions=crime==='burglary'?{scout:/^scout(?:\s*,?\s*(?:3|\(3\))\s*(?:nerve)?)?$/i,case:/^case(?:\s*,?\s*(?:2|\(2\))\s*(?:nerve)?)?$/i,burglarize:/^(?:burglar(?:ize|ise)|burgle)(?:\s*,?\s*(?:6|\(6\))\s*(?:nerve)?)?$/i}:{gather:/^gather(?: audience(?: members)?)?(?:\s*,?\s*(?:4|\(4\))\s*(?:nerve)?)?$/i,demo:/^demo(?:nstrate)?(?:\s*,?\s*(?:2|\(2\))\s*(?:nerve)?)?$/i,win:/^(?:win(?:ning)?|hustle)(?:\s*,?\s*(?:2|\(2\))\s*(?:nerve)?)?$/i};
  for(const b of controls(root,crime==='burglary')){
@@ -239,9 +251,9 @@ function openLetterEditor(entry,index){
 }
 function showLetters(crime,expected,name,onlyKey,onlyWord){
  clearLetterPrompts();
- const board=read(crime,expected,name);
+ const board=read(crime,expected,name,draft?.token);
  const notes=[];
- if(board.ok&&crime==='cracking'&&!active)for(const choice of board.choices){
+ if(board.ok&&crime==='cracking'&&!active&&window.__tcGamePasteGuard?.puzzleEntryEnabled)for(const choice of board.choices){
   if(choice.action!=='enter-and-crack'||choice.dangerous||
      (onlyKey&&(choice.key!==onlyKey||choice.suggestion!==onlyWord)))continue;
   const entry=board.elements.get(choice.key),{card}=entry,word=choice.suggestion;
@@ -256,13 +268,17 @@ function showLetters(crime,expected,name,onlyKey,onlyWord){
   prompt.append(button,status);card.append(prompt);
   const attempt=JSON.stringify([expected,choice.target,word,index]);
   function lock(note){button.disabled=true;status.textContent=note;}
-  if(sentLetters.get(card)===attempt){
-   lock('Already sent. Check this slot in Torn.');continue;
+  const last=sentLetters.get(card);
+  if(last?.attempt===attempt&&last.until>performance.now()){
+   lock('Waiting for Torn to confirm '+ch+'.');
+   setTimeout(()=>{if(prompt.isConnected&&sentLetters.get(card)===last&&currentField()){
+    button.disabled=false;status.textContent='Still blank. Click again only if you want to retry.';
+   }},last.until-performance.now());
   }
   notes.push(choice.target+' ('+word+'): '+caption+'.');
   function currentField(){
    if(!prompt.isConnected||active)return null;
-   const current=read(crime,expected,name);
+   const current=read(crime,expected,name,draft?.token);
    const match=current.choices.find(c=>c.key===choice.key&&c.suggestion===word&&!c.dangerous);
    const fresh=match&&current.elements.get(choice.key);
    return fresh?.card===card&&fresh.slots.length===word.length?openLetterEditor(fresh,index):null;
@@ -276,15 +292,21 @@ function showLetters(crime,expected,name,onlyKey,onlyWord){
    if(document.activeElement!==field||currentField()!==field){
     lock('The slot changed while opening. Preview the available actions again.');return;
    }
-   sentLetters.set(card,attempt);lock('Sent '+ch+'. Waiting for Torn.');
-   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,ch);
-   field.dispatchEvent(new InputEvent('input',{data:ch,inputType:'insertText',bubbles:true,composed:true}));
+   const guard=window.__tcGamePasteGuard;
+   if(!guard?.enterPuzzleLetter){
+    lock('Reopen this game tab in the updated Commander to enable letter entry.');return;
+   }
+   if(!guard.enterPuzzleLetter(event,field)){
+    lock('The numbered slot could not be verified. Preview the job again.');return;
+   }
+   const sent={attempt,until:performance.now()+5000};
+   sentLetters.set(card,sent);lock('Sent '+ch+'. Waiting for Torn.');
    const deadline=performance.now()+5000;
    function observe(){
     if(!prompt.isConnected)return;
     if(!valid(crime)||owner()!==expected){prompt.remove();letterPrompts.delete(prompt);return;}
     const slots=jobSlots(card),slot=slots[index];
-    const current=read(crime,expected,name);
+    const current=read(crime,expected,name,draft?.token);
     const ready=current.choices.some(c=>c.target===choice.target&&c.action==='crack'&&
       !c.dangerous&&c.known===word.length&&current.patterns.get(c.key)===word&&card.contains(current.elements.get(c.key)));
     if(ready){lock('Word complete. Crack is ready.');return;}
@@ -295,7 +317,10 @@ function showLetters(crime,expected,name,onlyKey,onlyWord){
      status.textContent='Letter accepted. Waiting for the helper.';
     }
     if(performance.now()<deadline)setTimeout(observe,200);
-    else lock('Check the letter on the game board. Preview again for the next suggestion.');
+    else if(sentLetters.get(card)===sent&&currentField()){
+     sentLetters.delete(card);button.disabled=false;
+     status.textContent='Torn still shows a blank. Check the slot and click again to retry.';
+    }else lock('Check the letter on the game board. Preview again for the next suggestion.');
    }
    setTimeout(observe,200);
   });
@@ -304,66 +329,84 @@ function showLetters(crime,expected,name,onlyKey,onlyWord){
  if(notes.length)board.note=notes.join(' ');
  delete board.elements;delete board.patterns;return board;
 }
-window.__tcCrimeLoop={version:26,showLetters,clearLetterPrompts,beginScan:()=>{firstScan=true;clearLetterPrompts();},read:(crime,expected,name)=>{
+function endLetterEntry(token){
+ if(draft?.listen)draft.card.removeEventListener('click',draft.listen,true);
+ draft=null;clearLetterPrompts();return {dispatched:!!jobs.get(token)?.manual};
+}
+function manualEntry(board,token,crime,expected,key,name,word){
+ const wait=note=>({ok:true,waitingForPlayer:true,note});
+ if(!window.__tcGamePasteGuard?.enterPuzzleLetter)
+  return {ok:false,note:'Reopen the game tab in the updated Commander to enable letter entry.'};
+ if(!window.__tcGamePasteGuard.puzzleEntryEnabled)
+  return {ok:false,note:'Manual entry is enabled. Type the answer in Torn.'};
+ if(draft?.token!==token){
+  const entry=board.elements.get(key);
+  if(!entry?.card||entry.suggestion!==word)return {ok:false,note:'The suggested word or job changed. Preview the job again.'};
+  endLetterEntry();
+  const card=entry.card;
+  draft={token,card,target:entry.target,word};
+  // Observe the player's native Crack click before Torn's handler sends its
+  // request. The existing receipt verifier owns accounting and duplicate refusal.
+  draft.listen=event=>{
+   if(!event.isTrusted||active||jobs.has(token))return;
+   const current=read(crime,expected,name,token);
+   if(!current.ok)return;
+   const button=completedButton(current,token,word);
+   if(!button||!button.contains(event.target))return;
+   jobs.set(token,{token,crime,owner:expected,manual:true,done:false,ok:false,note:'Waiting for the native result.'});
+   active=token;endLetterEntry();
+  };
+  card.addEventListener('click',draft.listen,true);
+ }
+ if(!draft.card.isConnected)return {ok:false,note:'The game replaced this job. Preview the current board again.'};
+ if(completedButton(board,token,word))return wait(word+' is complete. Click Crack on '+draft.target+' to continue.');
+ const slots=jobSlots(draft.card),index=slots.findIndex(s=>!slotValue(s));
+ if(slots.length!==word.length||slots.some((s,i)=>slotValue(s)&&slotValue(s)!==word[i]))
+  return {ok:false,note:'The visible letters on the job changed. Preview the current board again.'};
+ if(index<0)return wait('Waiting for Torn to enable Crack for '+word+'.');
+ const entry=board.elements.get(key);
+ const prompt=draft.card.querySelector('[data-commander-letter]');
+ const caption='Enter '+word[index]+' in slot '+(index+1);
+ if(entry?.card!==draft.card||entry.suggestion!==word){
+  // A dictionary redraw can follow an accepted letter. This timeout is
+  // independent of how long the player takes to click an available letter.
+  draft.helperWaitSince??=performance.now();
+  if(performance.now()-draft.helperWaitSince>8000)
+   return {ok:false,note:'The helper no longer confirms '+word+' on '+draft.target+'. Preview the updated job.'};
+  return wait('Waiting for the helper to confirm the remaining letters of '+word+'.');
+ }
+ delete draft.helperWaitSince;
+ if(!openLetterEditor(entry,index))return {ok:false,note:'Slot '+(index+1)+' is unavailable. Check the job in Torn.'};
+ if(prompt?.querySelector('button')?.textContent!==caption)
+  showLetters(crime,expected,name,key,word);
+ const status=draft.card.querySelector('[data-commander-letter] [role="status"]')?.textContent;
+ return wait(status||('Click '+caption+' on '+draft.target+' ('+word+').'));
+}
+window.__tcCrimeLoop={version:27,showLetters,clearLetterPrompts,endLetterEntry,beginScan:()=>{firstScan=true;endLetterEntry();},read:(crime,expected,name)=>{
  if(firstScan){firstScan=false;if(crime==='cracking'&&!active)return showLetters(crime,expected,name);}
  const r=read(crime,expected,name);delete r.elements;delete r.patterns;return r;
 },prepare:(token,crime,expected,key,name,word)=>{
- clearLetterPrompts();
  const fail=note=>({ok:false,done:false,note});
+ const existing=jobs.get(token);
+ if(existing?.manual&&existing.owner===expected&&existing.crime===crime)return {ok:true,done:true,dispatched:true};
  if(!token||jobs.has(token)||active)return fail('Another action is awaiting its result.');
  const board=read(crime,expected,name,token);
  if(!board.ok)return fail(board.note);
- // Filling the last slot changes the available action from enter-and-crack to crack.
- // Keep the original row and answer, even if Torn removes the suggestion panel.
- if(draft?.token===token&&completedButton(board,token,word))return {ok:true,done:true};
- if(draft?.token===token&&draft.card.isConnected&&draft.word===word){
-  const slots=jobSlots(draft.card);
-  if(slots.length===word.length&&slots.every((slot,i)=>slotValue(slot)===word[i]))
-   return {ok:true,waiting:true,note:'All letters match. Waiting for Torn to enable Crack.'};
- }
- const entry=board.elements.get(key);
- if(!entry?.card||!word||entry.suggestion!==word)return fail('The suggested word or job changed. Scan the job again.');
- if(draft?.token!==token)draft={token,card:entry.card,target:entry.target,word,lastSlot:-1};
- if(entry.card!==draft.card||word!==draft.word)return fail('The original cracking job changed.');
- const i=entry.slots.findIndex((slot,index)=>slotValue(slot)!==word[index]);
- if(i<0)return fail('Waiting for the completed job to enable Crack.');
- if(i===draft.lastSlot&&!slotValue(entry.slots[i])){
-  if(performance.now()-draft.lastInputAt>=2000){
-   const recovery=showLetters(crime,expected,name,key,word);
-   if(recovery.letterPrompts)return fail(recovery.note+' Click the letter button on the job, then resume once Torn accepts it.');
-  }
-  return {ok:true,waiting:true,note:'Waiting for Torn to show '+word[i]+' in slot '+(i+1)+'.'};
- }
- if(slotValue(entry.slots[i]))return fail('Torn did not accept the letter in slot '+(i+1)+'. Check the job.');
- const field=entry.slotInputs[i];
- if(!field||!entry.card.contains(field)||!visible(field)||field.disabled||field.readOnly)return fail('Slot '+(i+1)+' is unavailable.');
- draft.lastSlot=i;draft.lastInputAt=performance.now();
- // Deliver one character to this row's field. No clipboard or window-wide text injection.
- if(field instanceof HTMLInputElement||field instanceof HTMLTextAreaElement){
-  const prototype=field instanceof HTMLInputElement?HTMLInputElement.prototype:HTMLTextAreaElement.prototype;
-  Object.getOwnPropertyDescriptor(prototype,'value').set.call(field,word[i]);
-  field.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:word[i]}));
- }else{
-  field.dispatchEvent(new KeyboardEvent('keydown',{key:word[i],bubbles:true,cancelable:true}));
- }
- return {ok:true,done:false,slot:i+1};
-},finish:(token,crime,expected,key,name,word)=>{
- if(jobs.has(token))return {ok:true,dispatched:true,note:'Already dispatched; no duplicate click.'};
- if(active)return {ok:false,notDispatched:true,note:'Previous action is still awaiting its result.'};
- const board=read(crime,expected,name,token);
- const crack=board.ok&&completedButton(board,token,word);
- if(!crack)return {ok:false,notDispatched:true,note:'The original job, completed answer or Crack button changed. No nerve was spent.'};
- draft=null;
- const job={token,crime,owner:expected,done:false,ok:false,note:'Waiting for the native result.'};jobs.set(token,job);active=token;
- try{crack.scrollIntoView({block:'center'});crack.click();return {ok:true,dispatched:true};}catch{job.done=true;job.note='Dispatch uncertain. Review the game before another action.';active=null;return {ok:false,note:job.note};}
-},start:(token,crime,expected,key,name,word,pauseOnMultipleWords)=>{
+ return manualEntry(board,token,crime,expected,key,name,word);
+},finish:(token,crime,expected)=>{
+ const job=jobs.get(token);
+ if(job?.manual&&job.crime===crime&&job.owner===expected)return {ok:true,dispatched:true,note:'Already dispatched; no duplicate click.'};
+ return {ok:false,notDispatched:true,note:'Waiting for your click on the native Crack button.'};
+},start:(token,crime,expected,key,name,word,pauseOnMultipleWords,allowCompletedCrack)=>{
  clearLetterPrompts();
  if(jobs.has(token))return {ok:true,dispatched:true,note:'Already dispatched; no duplicate click.'};
  if(active)return {ok:false,note:'Previous action is still awaiting its result.'};
  const r=read(crime,expected,name),b=r.elements?.get(key);
+ if(crime==='cracking'&&key.startsWith('crack|')&&allowCompletedCrack!==true)
+  return {ok:false,notDispatched:true,note:'Manual entry is on. Submit the completed word in Torn yourself.'};
  if(crime==='cracking'&&key.startsWith('brute-force|')){
   const choice=r.choices.find(c=>c.key===key);
-  if(!choice||choice.helperPending||choice.suggestion||(pauseOnMultipleWords&&choice.helperWords.length>1))return {ok:false,notDispatched:true,note:choice?.helperNote||'The helper changed before brute force. Scan the current job again.'};
+  if(!choice||choice.helperPending||choice.suggestion||r.answers?.[choice.target]||(pauseOnMultipleWords&&choice.helperWords.length>1))return {ok:false,notDispatched:true,replan:!!choice,note:choice?.helperNote||'The helper changed before brute force. Scan the current job again.'};
  }
  if(!r.ok||!b||(!b.card&&(b.disabled||b.getAttribute('aria-disabled')==='true'||/disabled/.test(b.className))))return {ok:false,note:r.note||'The planned control changed.'};
  if(b.card)return {ok:false,note:'Use the verified native text-input path for helper suggestions.'};

@@ -1,3 +1,9 @@
+v0.6.150 - Cracking with manual answers and chat paste protection
+- New and existing profiles default to manual typing. Once the helper identifies a word, Commander lists the job and answer, skips further reveals there, and checks other eligible jobs. The player can enable single-letter buttons for cracking in the Crimes panel.
+- Clicking a letter suggestion enters one character in the focused slot on the same cracking job. The paste guard verifies the click, the slot number and the visible helper word. Clipboard paste and ordinary scripted text writes remain blocked.
+- With letter buttons enabled, the session waits for each letter click and the native Crack click. It records the game's receipt and continues without a separate Resume step. Pause and Stop still work while waiting.
+- Browser regression tests now load the paste guard before the crime helper, as WebView2 does. They exercise delayed clicks, stale suggestions, duplicate prevention and isolated chat fields.
+
 v0.6.149 - Enter a suggested letter on the cracking job
 - Preview available actions shows an Enter letter button on each eligible job with a single matching helper word. A stalled letter also shows the button on the affected job.
 - Each click focuses the numbered text field, checks the account and suggestion again, and sends one character. The button waits for the revealed letter or the game's Crack control before offering another letter.

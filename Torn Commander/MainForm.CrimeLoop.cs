@@ -13,8 +13,9 @@ public sealed partial class MainForm {
   var j=CrimeJournal(CurrentProfileId);var rows=j.History.Where(x=>x.Crime==j.Options.Crime).ToList();
   return new{profileId=CurrentProfileId,busy=_crimeLoopBusy,state=j.State,note=j.Note,options=j.Options,heat=_crimeLoopProfile==CurrentProfileId?_crimeLoopReading?.Heat:null,pending=j.Pending.Length>0,
    actions=j.SessionActions,nerveSpent=j.SessionNerve,nerve=j.AvailableNerve,cash=rows.Sum(x=>x.Cash),
+   answers=_crimeLoopProfile==CurrentProfileId&&j.Options.Crime=="cracking"&&_crimeLoopReading?.Owner==j.Player?_crimeLoopReading.Answers:null,
    rows=rows.TakeLast(20).Reverse().Select(x=>new {action=x.Action,target=x.Target,nerve=x.Nerve,cash=x.Cash,skillGain=x.SkillGain,helperNote=x.HelperNote}),
-   evidence="Recommendations rank this account's recent observed skill gain or cash rewards per nerve after three samples. With no history: closest ready burglary target, or gather/demo/win at your thresholds. Cracking prioritizes completed passwords, then started jobs; it does not guess characters or claim guaranteed profits. Cash excludes unpriced loot and is not net profit; confidence is not an exact success chance."};
+   evidence="Recommendations rank this account's recent observed skill gain or cash rewards per nerve after three samples. With no history: closest ready burglary target, or gather/demo/win at your thresholds. Cracking normally leaves solved words for manual entry and spends reveal nerve on unfinished jobs. Cash excludes unpriced loot and is not net profit; confidence is not an exact success chance."};
  }
  private async Task<T> CrimeJs<T>(BrowserTab tab,string expression){
   string? raw;
@@ -35,6 +36,10 @@ public sealed partial class MainForm {
   string profile=ReadWorkerString(request,"profileId");if(!profile.Equals(CurrentProfileId,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Crime command account mismatch. Select the matching Commander profile and retry; no action was started.");var j=CrimeJournal(profile);
   if(_crimeLoopBusy&&((action!="crimePause"&&action!="crimeStop")||profile!=_crimeLoopProfile))return;
   try{
+   if(action=="crimeEntryPreference"){
+    j.Options.AllowCrackingLetterEntry=request.GetProperty("options").GetProperty("allowCrackingLetterEntry").GetBoolean();
+    SaveCrime(profile,j);return;
+   }
    if(action=="crimePause"||action=="crimeStop"){_crimeLoopStop=true;j.State=action=="crimeStop"?"stopped":"paused";j.Note="Stopping after the pending result, if any. No next action will start.";SaveCrime(profile,j);return;}
    if(action=="crimeClear"){
     if(_crimeLoopBusy)throw new InvalidDataException("Pause and wait for the current action first.");
@@ -59,7 +64,8 @@ public sealed partial class MainForm {
    // Requiring Resume here made Start appear inert after a timeout/restart.
    if(j.Pending.Length>0&&action!="crimeResume"&&action!="crimeStart")throw new InvalidDataException("A previous action is unverified. Press Resume / check pending result, or review Torn before clearing it.");
    var tab=Active()??throw new InvalidDataException("Open this crime in the game browser.");
-   _crimeLoopTabs[profile]=tab;_crimeLoopBusy=true;_crimeLoopProfile=profile;_crimeLoopStop=false;
+   _crimeLoopTabs[profile]=tab;_crimeLoopBusy=true;_crimeLoopProfile=profile;_crimeLoopReading=null;_crimeLoopStop=false;
+   bool letterEntryArmed=false;
    try{
     j.State="checking";j.Note=action=="crimeScan"?"Preview received. Checking the open Torn account and visible controls…":"Start received. Checking the open Torn account and visible controls…";SaveCrime(profile,j);
     var key=CredentialManager.LoadApiKey(profile)??throw new InvalidDataException("Save this account's Torn API key first.");
@@ -82,7 +88,7 @@ public sealed partial class MainForm {
      _crimeLoopReading=await CrimeJs<CrimeReading>(tab,"window.__tcCrimeLoop.read("+JsonSerializer.Serialize(options.Crime)+","+j.Player+","+JsonSerializer.Serialize(j.PlayerName)+")");
      if(!_crimeLoopReading.Ok)throw new InvalidDataException(_crimeLoopReading.Note);
      var next=CrimeLoopPlanner.Next(_crimeLoopReading,options,j.History,j.SessionNerve,j.SessionActions,j.AvailableNerve);
-     if(next==null){j.State="complete";var suggested=options.Crime=="cracking"?_crimeLoopReading.Choices.Where(c=>!string.IsNullOrEmpty(c.Suggestion)).Select(c=>c.Target+" -> "+c.Suggestion).ToList():new List<string>();j.Note=CrimeLoopPlanner.LimitReason(j)??(suggested.Count>0?"Unique helper suggestion available. Review the word in Torn before further brute force. "+string.Join("; ",suggested):_crimeLoopReading.Choices.Count==0&&j.SessionActions==0?"No eligible game or target is open. Select a burglary property or hustling game, then press Start session again. No nerve was used.":"Stopped at your nerve reserve, budget/action limit, or no eligible visible target. Open another target/game and scan if needed.");break;}
+     if(next==null){j.State="complete";j.Note=CrimeLoopPlanner.LimitReason(j)??(options.Crime=="cracking"&&_crimeLoopReading.Answers.Count>0?"No more eligible reveals. Your answers are listed below for manual entry.":_crimeLoopReading.Choices.Count==0&&j.SessionActions==0?"Open an eligible target on the selected crime page, then press Start session.":"Stopped at your nerve reserve, budget/action limit, or no eligible visible target.");break;}
      if(next.Action=="brute-force"&&next.HelperPending){
       if(!helperWait.IsRunning){helperWait.Start();j.Note=next.Target+": "+next.HelperNote;SaveCrime(profile,j);}
       if(helperWait.Elapsed>=TimeSpan.FromSeconds(5))
@@ -98,35 +104,43 @@ public sealed partial class MainForm {
      string token=Guid.NewGuid().ToString("N");
      string arguments=string.Join(",",JsonSerializer.Serialize(token),JsonSerializer.Serialize(options.Crime),
       j.Player.ToString(System.Globalization.CultureInfo.InvariantCulture),JsonSerializer.Serialize(next.Key),
-      JsonSerializer.Serialize(j.PlayerName),JsonSerializer.Serialize(next.Suggestion),JsonSerializer.Serialize(options.PauseOnMultipleWords));
+      JsonSerializer.Serialize(j.PlayerName),JsonSerializer.Serialize(next.Suggestion),JsonSerializer.Serialize(options.PauseOnMultipleWords),
+      JsonSerializer.Serialize(options.AllowCrackingLetterEntry));
+     bool playerDispatched=false;
      if(next.Action=="enter-and-crack"){
       int length=next.Length??0;
       if(length is <1 or >16)throw new InvalidDataException("Unexpected number of cracking slots.");
-      var waitForRender=new System.Diagnostics.Stopwatch();
-      int lettersSent=0;
+      if(!options.AllowCrackingLetterEntry)throw new InvalidDataException("Manual entry is enabled for this account.");
+      letterEntryArmed=true;
+      await WebViewPasteGuard.SetPuzzleEntryAsync(tab.WebView,true);
       while(true){
        if(_crimeLoopStop||CurrentProfileId!=profile||Active()!=tab)break;
        var step=await CrimeJs<CrimeInputStep>(tab,"window.__tcCrimeLoop.prepare("+arguments+")");
        if(!step.Ok)throw new InvalidDataException(step.Note);
-       if(step.Done)break;
-       if(step.Waiting){
-        if(!waitForRender.IsRunning)waitForRender.Start();
-        if(waitForRender.Elapsed>=TimeSpan.FromSeconds(3))throw new InvalidDataException(next.Target+" ("+next.Suggestion+"): "+step.Note+" Check the job in Torn before resuming.");
-       }else{
-        waitForRender.Reset();lettersSent++;
-       }
-       if(lettersSent>length)throw new InvalidDataException("The suggested word did not fill the job. No Crack was submitted.");
-       await Task.Delay(100);
+       if(step.Done){playerDispatched=step.Dispatched;break;}
+       if(!step.WaitingForPlayer)throw new InvalidDataException("The job returned an unrecognized letter-entry state. Check its current board.");
+       if(j.Note!=step.Note){j.Note=step.Note;SaveCrime(profile,j);}
+       await Task.Delay(400);
       }
+      await WebViewPasteGuard.SetPuzzleEntryAsync(tab.WebView,false);
+      letterEntryArmed=false;
      }
-     if(_crimeLoopStop||CurrentProfileId!=profile||Active()!=tab)break;
-     // Only dispatch can spend nerve. Persist the token immediately before that call.
+     if(_crimeLoopStop||CurrentProfileId!=profile||Active()!=tab){
+      if(next.Action=="enter-and-crack"&&!playerDispatched){
+       var cancelled=await CrimeJs<CrimeInputStep>(tab,"window.__tcCrimeLoop.endLetterEntry("+JsonSerializer.Serialize(token)+")");
+       playerDispatched=cancelled.Dispatched;
+      }
+      if(!playerDispatched)break;
+     }
+     // A player-clicked Crack already has a browser receipt token. Persist it
+     // here as well before asking for its result or dispatching another action.
      j.Pending=token;j.PendingChoice=next;j.PendingNerveBefore=j.AvailableNerve;
      j.Note="Submitting "+next.Action+" for "+next.Target+" ("+next.Cost+" nerve).";SaveCrime(profile,j);
      var method=next.Action=="enter-and-crack"?"finish":"start";
      var ack=await CrimeJs<CrimeReceipt>(tab,"window.__tcCrimeLoop."+method+"("+arguments+")");
      if(!ack.Ok){
       if(ack.NotDispatched){j.Pending="";j.PendingChoice=null;j.PendingNerveBefore=null;}
+      if(ack.NotDispatched&&ack.Replan){await Task.Delay(300);continue;}
       throw new InvalidDataException(ack.Note);
      }
      await VerifyCrimeResult(profile,tab,j,key);
@@ -134,7 +148,14 @@ public sealed partial class MainForm {
      await Task.Delay(650);
     }
     if(j.State=="running"){j.State="paused";j.Note="Paused. The next action has not started.";}
-   }finally{_crimeLoopBusy=false;SaveCrime(profile,j);}
+   }finally{
+    try{
+     if(letterEntryArmed)await WebViewPasteGuard.SetPuzzleEntryAsync(tab.WebView,false);
+     if(action is "crimeStart" or "crimeResume")await CrimeScript(tab,"window.__tcCrimeLoop?.endLetterEntry?.()");
+    }
+    catch when(tab.WebView.IsDisposed){/* The tab closed along with its letter controls. */}
+    finally{_crimeLoopBusy=false;SaveCrime(profile,j);}
+   }
   }catch(Exception ex){j.State="paused";j.Note=ex is InvalidDataException?ex.Message:"Crime check failed. Check API access or page loading. No pending action was retried.";SaveCrime(profile,j);}
  }
  private async Task VerifyCrimeResult(string profile,BrowserTab tab,CrimeLoopJournal j,string key){

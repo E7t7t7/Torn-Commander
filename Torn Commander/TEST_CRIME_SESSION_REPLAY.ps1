@@ -1,8 +1,9 @@
 param(
     [Parameter(Mandatory)][string]$HelperPath,
-    [string]$BridgePath = (Join-Path $PSScriptRoot 'BundledScripts\Torn_Crime_Loop.js')
+    [string]$BridgePath
 )
 $ErrorActionPreference = 'Stop'
+if (!$BridgePath) { $BridgePath = Join-Path $PSScriptRoot 'BundledScripts\Torn_Crime_Loop.js' }
 $testDir = Join-Path $env:TEMP ('CommanderReplay-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $testDir | Out-Null
 $trace = Join-Path $testDir 'trace.json'
@@ -18,7 +19,7 @@ var records = JsonSerializer.Deserialize<Step[]>(File.ReadAllText(args[0]),
     new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
 foreach (var limit in new[] { 200, 14 }) {
     var journal = new CrimeLoopJournal {
-        Options = new CrimeLoopOptions { Crime = "cracking", NerveBudget = 321, ActionLimit = limit },
+        Options = new CrimeLoopOptions { Crime = "cracking", AllowCrackingLetterEntry = true, NerveBudget = 321, ActionLimit = limit },
         AvailableNerve = 321
     };
     foreach (var step in records) {

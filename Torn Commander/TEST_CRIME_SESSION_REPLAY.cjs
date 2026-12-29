@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const { chromium } = require(process.env.COMMANDER_PLAYWRIGHT || 'playwright');
 const [helperPath, bridgePath, tracePath] = process.argv.slice(2);
 const words = ['KILLER', 'MASTER', 'SOCCER', 'HUNTER', 'TIGGER', 'FLOWER', 'BUSTER', 'SUMMER',
-  'HUNGER', 'BUTTER', 'DAREDEVIL', 'DORMITORY', 'DIRTROADS'];
+  'HUNGER', 'BUTTER', 'DAREDEVIL', 'DORMITORY', 'DIRTROADS', 'SURGERY', 'SAVGERY'];
 
 async function seedHelperDictionary(words) {
   const db = await new Promise((resolve, reject) => {
@@ -76,6 +76,7 @@ async function replay() {
   const browser = await chromium.launch();
   try {
     const context = await browser.newContext({offline:true, serviceWorkers:'block'});
+    const enablePuzzle = await require('./TEST_PUZZLE_PERMISSION.cjs')(context);
     const page = await context.newPage();
     const pageErrors = [];
     page.on('pageerror', error => pageErrors.push(error.message));
@@ -97,16 +98,18 @@ async function replay() {
         user:{nerve},outcome:{result:'success',rewards:[]}}}});
     });
     await page.goto('https://www.torn.com/page.php?sid=crimes#/cracking');
+    assert(await enablePuzzle(page));
     await page.evaluate(seedHelperDictionary, words);
     await page.addScriptTag({path:helperPath});
     await page.addScriptTag({path:bridgePath});
     const read = () => page.evaluate(() => window.__tcCrimeLoop.read('cracking',123,'Fixture'));
     for (let job = 0; job < 18; job++) {
       const long = job >= 15;
-      const word = long ? 'DAREDEVIL' : ['HUNTER','HUNGER','BUSTER','BUTTER'][job % 4];
-      const revealOrder = long ? [6] : [0,word.startsWith('H') ? 3 : 2];
+      const surgery = job === 17;
+      const word = surgery ? 'SURGERY' : long ? 'DAREDEVIL' : ['HUNTER','HUNGER','BUSTER','BUTTER'][job % 4];
+      const revealOrder = surgery ? [2] : long ? [6] : [0,word.startsWith('H') ? 3 : 2];
       await page.evaluate(openJob, {word,id:job + 1,revealOrder,
-        initial:long ? [0,2] : [4,5],renderDelay:100 + 120 * (job % 4)});
+        initial:surgery ? [0,3,4,5] : long ? [0,2] : [4,5],renderDelay:100 + 120 * (job % 4)});
       for (let turn = 0; turn <= revealOrder.length; turn++) {
         await page.waitForFunction(() => {
           const choice = window.__tcCrimeLoop.read('cracking',123,'Fixture').choices[0];
@@ -128,6 +131,10 @@ async function replay() {
             assert.ok(step.ok, step.note);
             if (step.done) break;
             assert.ok(i < word.length + 30, 'Timed out preparing ' + word);
+            const letter=page.locator('[data-commander-letter] button:enabled');
+            const crack=page.getByRole('button',{name:'Crack',exact:true});
+            if(await crack.isEnabled({timeout:100}).catch(()=>false))await crack.click();
+            else if(await letter.count())await letter.click();
             await page.waitForTimeout(100);
           }
         }

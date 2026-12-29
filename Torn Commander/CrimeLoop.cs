@@ -8,6 +8,7 @@ public sealed class CrimeLoopOptions {
  public int Interest {get;set;}=60;
  public int Suspicion {get;set;}=50;
  public bool PauseOnMultipleWords{get;set;}
+ public bool AllowCrackingLetterEntry{get;set;}
  public bool NewCrackingJobs{get;set;}=true;
  public int HeatLimit{get;set;}=90;
  public int Reserve {get;set;}
@@ -33,15 +34,23 @@ public sealed class CrimeChoice {
 public sealed class CrimeReading {
  public bool Ok{get;set;}public string Note{get;set;}="";public int Owner{get;set;}public string Crime{get;set;}="";public int? Heat{get;set;}public int? Nerve{get;set;}
  public List<CrimeChoice> Choices{get;set;}=new();
+ public Dictionary<string,string> Answers{get;set;}=new();
 }
 public sealed class CrimeReceipt {
  public bool NotDispatched{get;set;}
+ public bool Replan{get;set;}
  public bool Done{get;set;}public bool Ok{get;set;}public bool Critical{get;set;}public bool Detailed{get;set;}=true;
  public string Note{get;set;}="";public string Token{get;set;}="";public string Result{get;set;}="";
  public int? Nerve{get;set;}public double? Skill{get;set;}public long Cash{get;set;}
  public string Signature{get;set;}="";
 }
-public sealed class CrimeInputStep { public bool Waiting{get;set;} public bool Ok{get;set;}public bool Done{get;set;}public string Character{get;set;}="";public int Slot{get;set;}public string Note{get;set;}=""; }
+public sealed class CrimeInputStep {
+ public bool WaitingForPlayer{get;set;}
+ public bool Dispatched{get;set;}
+ public bool Ok{get;set;}
+ public bool Done{get;set;}
+ public string Note{get;set;}="";
+}
 public sealed class CrimeObservation {
  public DateTime At{get;set;}=DateTime.UtcNow;public string Crime{get;set;}="";public string Action{get;set;}="";
  public string Target{get;set;}="";public int Nerve{get;set;}public long Cash{get;set;}public double? SkillGain{get;set;}public bool Detailed{get;set;}=true;
@@ -68,6 +77,13 @@ public static class CrimeLoopPlanner {
    c.Cost<=options.NerveBudget-spent&&c.Cost<=nerve-options.Reserve).ToList();
   if(options.Crime=="cracking"){
    if(board.Heat>=options.HeatLimit)return null;
+   if(!options.AllowCrackingLetterEntry){
+    var answered=board.Choices.Where(c=>!string.IsNullOrEmpty(c.Suggestion)||c.Action is "crack" && c.Length.HasValue && c.Known==c.Length)
+     .Select(c=>c.Target).Concat(board.Answers.Keys).ToHashSet(StringComparer.Ordinal);
+    return choices.Where(c=>c.Action=="brute-force"&&c.Cost==7&&!answered.Contains(c.Target)&&(options.NewCrackingJobs||c.Started))
+     .OrderBy(c=>c.HelperPending).ThenByDescending(c=>c.Started)
+     .ThenBy(c=>c.Length-c.Known??int.MaxValue).ThenBy(c=>c.Key,StringComparer.Ordinal).FirstOrDefault();
+   }
    choices=choices.Where(c=>(options.NewCrackingJobs||c.Started)&&((c.Action=="brute-force"&&c.Cost==7&&string.IsNullOrEmpty(c.Suggestion))||(c.Action=="crack"&&c.Cost==5&&c.Length.HasValue&&c.Known==c.Length)||(c.Action=="enter-and-crack"&&c.Cost==5&&!string.IsNullOrWhiteSpace(c.Suggestion)))).ToList();
    if(choices.Any(c=>c.Action is "crack" or "enter-and-crack"))choices=choices.Where(c=>c.Action is "crack" or "enter-and-crack").ToList();
    choices=choices.Where(c=>c.Action is "crack" or "enter-and-crack"||string.IsNullOrEmpty(c.Suggestion)).ToList();

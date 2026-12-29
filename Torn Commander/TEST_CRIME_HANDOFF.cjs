@@ -7,6 +7,7 @@ const path = require('node:path');
   const browser = await chromium.launch();
   try {
     const page = await browser.newPage();
+    const enablePuzzle = await require('./TEST_PUZZLE_PERMISSION.cjs')(page);
     let clicks = 0;
     await page.route('**/*', async route => {
       if (new URL(route.request().url()).searchParams.get('sid') === 'crimesData') {
@@ -27,6 +28,7 @@ const path = require('node:path');
         btn.onclick=()=>fetch('/page.php?sid=crimesData&step=crack');</script>`});
     });
     await page.goto('https://www.torn.com/page.php?sid=crimes#/cracking');
+    assert(await enablePuzzle(page));
     await page.addScriptTag({path:path.join(__dirname,'BundledScripts','Torn_Crime_Loop.js')});
     assert.equal(await page.evaluate(()=>__tcCrimeLoop.read('cracking',123,'Fixture').choices[0].helperPending),true);
     await page.locator('[data-kind="msg"]').evaluate(el=>{el.textContent='HANSOL'});
@@ -37,20 +39,21 @@ const path = require('node:path');
     for (const [i,char] of [...'SOL'].entries()) {
       const result = await step();
       assert.ok(result.ok && !result.done,'Could not prepare slot '+(4+i));
-      // Compatibility with the old bridge: its caller typed the returned character.
-      if (result.character) await page.keyboard.insertText(result.character);
+      await page.getByRole('button',{name:'Enter '+char+' in slot '+(4+i),exact:true}).click();
       assert.equal(await page.locator('article input').nth(i+3).inputValue(),char);
     }
-    assert.equal((await step()).waiting,true,'The final letter may render before the enabled button');
+    assert.equal((await step()).waitingForPlayer,true,'The final letter may render before the enabled button');
     assert.equal(clicks,0);
     await page.evaluate(()=>window.enableCrack());
-    assert.equal((await step()).done,true,'Final letter changed the control and preparation lost the job');
+    assert.match((await step()).note,/Click Crack/,'Final letter changed the control and preparation lost the job');
     assert.equal(clicks,0,'Preparation spent nerve');
     assert.equal(await page.locator('#chat').inputValue(),'');
-    await page.locator('article input').last().evaluate(el=>{el.value='X'});
+    await page.locator('article input').last().fill('X');
     assert.equal((await page.evaluate(a=>__tcCrimeLoop.finish(...a),args)).notDispatched,true);
     assert.equal(clicks,0,'A changed answer was submitted');
-    await page.locator('article input').last().evaluate(el=>{el.value='L'});
+    await page.locator('article input').last().fill('L');
+    await page.evaluate(()=>window.enableCrack());
+    await page.getByRole('button',{name:'Crack, 5 nerve'}).click();
     assert.equal((await page.evaluate(a=>__tcCrimeLoop.finish(...a),args)).dispatched,true);
     await page.waitForFunction(()=>__tcCrimeLoop.get('test-token').done);
     await page.evaluate(a=>__tcCrimeLoop.finish(...a),args);

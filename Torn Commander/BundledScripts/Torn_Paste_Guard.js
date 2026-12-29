@@ -1,10 +1,11 @@
-// Torn game WebViews never accept clipboard paste or Commander-generated text entry.
+// Block paste and scripted text writes. A player can click a numbered puzzle
+// slot suggestion to enter its one visible character.
 (() => {
   const host = String(location.hostname || '').toLowerCase();
   if (host !== 'torn.com' && host !== 'www.torn.com' && !host.endsWith('.torn.com')) return;
   if (window.__tcGamePasteGuard && Number(window.__tcGamePasteGuard.version) >= 2) return;
 
-  const state = { version: 2, blocked: 0 };
+  const state = { version: 3, blocked: 0 };
   try { Object.defineProperty(window, '__tcGamePasteGuard', { value: state, configurable: false, writable: false }); }
   catch { window.__tcGamePasteGuard = state; }
   const noteBlocked = () => { state.blocked++; };
@@ -62,8 +63,58 @@
   };
 
   const submitFromTrustedClick = new WeakSet();
+  const puzzleClicks = new WeakSet();
+  const permissionKey = '__NATIVE_PUZZLE_KEY__';
+  let puzzleEntryEnabled = false;
+  Object.defineProperty(state, 'puzzleEntryEnabled', {get: () => puzzleEntryEnabled});
+  Object.defineProperty(state, 'setPuzzleEntry', {value(key, enable) {
+    if (enable === false) { puzzleEntryEnabled = false; return true; }
+    if (enable !== true || key !== permissionKey || !/^[0-9a-f]{32}$/.test(permissionKey)) return false;
+    puzzleEntryEnabled = true;
+    return true;
+  }});
+  const inputValueSetter = globalThis.HTMLInputElement &&
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+  // Only a physical click on the job's letter button can consume this capability.
+  // Derive the character from the current puzzle. Callers cannot supply text.
+  Object.defineProperty(state, 'enterPuzzleLetter', {value(event, field) {
+    if (!puzzleEntryEnabled || !puzzleClicks.delete(event) || !inputValueSetter ||
+        event.currentTarget !== event.target || event.eventPhase !== Event.AT_TARGET ||
+        document.hidden || window.top !== window || location.protocol !== 'https:' ||
+        !['www.torn.com','torn.com'].includes(host) || location.pathname !== '/page.php' ||
+        new URLSearchParams(location.search).get('sid') !== 'crimes' || location.hash !== '#/cracking') return false;
+    const button = event.target;
+    const match = /^Enter ([A-Z0-9_.]) in slot ([1-9]|1[0-6])$/.exec(button.textContent);
+    const card = button.closest('[class*="crimeOptionWrapper"],[class*="virtualItem__"],article');
+    if (!match || !card?.closest('.crime-root,#react-root') || !card.isConnected ||
+        !(field instanceof HTMLInputElement) || field.type !== 'text' ||
+        field !== document.activeElement || field.disabled || field.readOnly || field.value !== '' ||
+        !card.contains(field) || !field.getClientRects().length ||
+        field.closest('[contenteditable="true"],[role="log"],[id*="chat" i],[class*="chat" i]')) return false;
+    const index = Number(match[2]) - 1;
+    const slots = [...card.querySelectorAll('[class*="charSlot__"]:not([class*="charSlotDummy"])')];
+    const slot = slots[index];
+    const label = field.getAttribute('aria-label') || field.getAttribute('title') || slot?.getAttribute('aria-label') || '';
+    const number = /^Slot (\d+)(?: of \d+)?(?:,|$)/i.exec(label.trim());
+    if (slots.length && (!slot || !slot.contains(field))) return false;
+    if (number ? Number(number[1]) !== index + 1 : !slot) return false;
+    if (/encrypt|layer/i.test(label) && !/no encryption/i.test(label)) return false;
+    const panel = card.querySelector('.__crackhelp_panel');
+    if (!panel || !panel.getClientRects().length) return false;
+    const length = panel.dataset.pattern?.length;
+    if (!length || (slots.length && slots.length !== length)) return false;
+    const words = new Set([...panel.querySelectorAll('span')].filter(s=>!s.children.length &&
+      s.getClientRects().length && getComputedStyle(s).visibility !== 'hidden')
+      .map(s=>s.textContent.trim().toUpperCase()).filter(w=>w.length===length && /^[A-Z0-9_.]+$/.test(w)));
+    if (words.size !== 1 || [...words][0][index] !== match[1]) return false;
+    inputValueSetter.call(field, match[1]);
+    field.dispatchEvent(new InputEvent('input', {bubbles:true, composed:true, inputType:'insertText', data:match[1]}));
+    return true;
+  }});
   const clickHandler = event => {
     const control = controlFor(event.target);
+    if (puzzleEntryEnabled && event.isTrusted && event.target === control && control?.matches('div[data-commander-letter] > button[type="button"]'))
+      puzzleClicks.add(event);
     const form = formFor(control || event.target);
     if (!event.isTrusted && form && hasEditableField(form) && isSubmitControl(control)) deny(event);
     if (event.isTrusted && form && isSubmitControl(control)) {

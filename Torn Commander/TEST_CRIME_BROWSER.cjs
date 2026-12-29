@@ -44,7 +44,9 @@ await helper.route('https://www.torn.com/**',route=>{
  if(u.searchParams.get('sid')==='crimesData'){helperAttempts++;return route.fulfill({contentType:'application/json',body:JSON.stringify({DB:{ID:12,timestamp:1,user:{nerve:95},skillLevelTotal:1,outcome:{result:'success',rewards:[]}}})});}
  return route.fulfill({contentType:'text/html',body:'<!doctype html><script uid="123" name="Fixture"></script><main class="crime-root"><article data-job-id="one"><h3>Friend</h3><input aria-label="Slot 1 of 3" value="D" readonly><input aria-label="Slot 2 of 3" maxlength="1"><input aria-label="Slot 3 of 3" maxlength="1"><div class="__crackhelp_panel" data-pattern="D**"><span data-kind="sug">DOG</span></div><button aria-label="Brute force, 7 nerve">Brute force</button><button disabled aria-label="Crack, 5 nerve">Crack</button></article></main>'});
 });
+const enablePuzzle = await require('./TEST_PUZZLE_PERMISSION.cjs')(helper);
 await helper.goto('https://www.torn.com/page.php?sid=crimes#/cracking');
+    assert(await enablePuzzle(helper));
 await helper.evaluate(()=>{const card=document.querySelector('article'),fields=[...card.querySelectorAll('input')],button=card.querySelector('button[disabled]');card.addEventListener('input',()=>{button.disabled=!fields.every(f=>f.value.length===1);});button.onclick=()=>fetch('/page.php?sid=crimesData&step=crack');});
 await helper.addScriptTag({content:fs.readFileSync('Torn Commander/BundledScripts/Torn_Crime_Loop.js','utf8')});
 const suggested=await helper.evaluate(()=>__tcCrimeLoop.read('cracking',123,'Fixture'));
@@ -54,6 +56,9 @@ async function completeSuggested(page,token,choice){
  for(let i=0;i<=choice.length;i++){
   const step=await page.evaluate(a=>__tcCrimeLoop.prepare(...a),args);
   assert(step.ok,step.note);if(step.done)break;
+  const letter=page.locator('[data-commander-letter] button:enabled');
+  if(await letter.count()&&!await page.locator('button[aria-label="Crack, 5 nerve"]:enabled').count())await letter.click();
+  else await page.locator('button[aria-label="Crack, 5 nerve"]:enabled').click();
  }
  const result=await page.evaluate(a=>__tcCrimeLoop.finish(...a),args);
  assert(result.dispatched,result.note);
@@ -66,7 +71,11 @@ const cachedMask=await browser.newPage();let cachedCracks=0;
 await cachedMask.route('https://www.torn.com/**',route=>{const u=new URL(route.request().url());if(u.searchParams.get('sid')==='crimesData'){cachedCracks++;return route.fulfill({contentType:'application/json',body:JSON.stringify({DB:{ID:14,timestamp:1,user:{nerve:95},skillLevelTotal:1,outcome:{result:'success',rewards:[]}}})});}return route.fulfill({contentType:'text/html',body:'<!doctype html><script uid="123" name="Fixture"></script><main class="crime-root"><article data-job-id="cached"><h3>Ex-wife</h3><div class="charSlot___a">S</div><div class="charSlot___a">T</div><div class="charSlot___a">A</div><div class="charSlot___a">R</div><div class="charSlot___a">F</div><div class="charSlot___a">I</div><div class="charSlot___a">R</div><div class="charSlot___a">E</div><div class="__crackhelp_panel" data-pattern="STARFIR."><span data-kind="sug">STARFIRE</span></div><button aria-label="Crack, 5 nerve" onclick="fetch(\'/page.php?sid=crimesData&step=crack\')">Crack</button></article></main>'});});
 await cachedMask.goto('https://www.torn.com/page.php?sid=crimes#/cracking');await cachedMask.addScriptTag({content:fs.readFileSync('Torn Commander/BundledScripts/Torn_Crime_Loop.js','utf8')});
 const cached=await cachedMask.evaluate(()=>__tcCrimeLoop.read('cracking',123,'Fixture'));assert(cached.choices.some(c=>c.action==='crack'&&c.known===8&&c.length===8),'Dot placeholder in Lazy Crimes cached mask blocked the completed answer');
-const cachedChoice=cached.choices.find(c=>c.action==='crack'&&c.known===c.length);await cachedMask.evaluate(key=>__tcCrimeLoop.start('cached','cracking',123,key,'Fixture'),cachedChoice.key);await cachedMask.waitForFunction(()=>__tcCrimeLoop.get('cached').done);assert.equal(cachedCracks,1,'Cached-mask answer did not click Crack exactly once');
+const cachedChoice=cached.choices.find(c=>c.action==='crack'&&c.known===c.length);
+assert((await cachedMask.evaluate(key=>__tcCrimeLoop.start('manual','cracking',123,key,'Fixture'),cachedChoice.key)).notDispatched);
+assert.equal(cachedCracks,0,'Manual entry must leave the completed job on the board');
+await cachedMask.evaluate(key=>__tcCrimeLoop.start('cached','cracking',123,key,'Fixture','',false,true),cachedChoice.key);
+await cachedMask.waitForFunction(()=>__tcCrimeLoop.get('cached').done);assert.equal(cachedCracks,1,'Cached-mask answer did not click Crack exactly once');
 const keyboard=await browser.newPage();let keyboardAttempts=0;
 await keyboard.route('https://www.torn.com/**',route=>{
  const u=new URL(route.request().url());
@@ -75,8 +84,8 @@ await keyboard.route('https://www.torn.com/**',route=>{
 });
 await keyboard.goto('https://www.torn.com/page.php?sid=crimes#/cracking');await keyboard.addScriptTag({content:fs.readFileSync('Torn Commander/BundledScripts/Torn_Crime_Loop.js','utf8')});
 const kb=await keyboard.evaluate(()=>__tcCrimeLoop.read('cracking',123,'Fixture'));const kbChoice=kb.choices.find(c=>c.action==='enter-and-crack');assert(kbChoice,'Keyboard-only helper answer missing');
-await completeSuggested(keyboard,'keyboard',kbChoice);await keyboard.waitForFunction(()=>__tcCrimeLoop.get('keyboard').done);
-assert((await keyboard.evaluate(()=>__tcCrimeLoop.get('keyboard'))).ok&&keyboardAttempts===1,'Keyboard-only answer did not complete once');
+const unavailable=await keyboard.evaluate(c=>__tcCrimeLoop.prepare('keyboard','cracking',123,c.key,'Fixture',c.suggestion),kbChoice);
+assert(!unavailable.ok&&keyboardAttempts===0,'An unguarded page accepted scripted keyboard input');
 const ui=await browser.newPage({viewport:{width:900,height:950}}),errors=[];ui.on('pageerror',e=>errors.push(e.message));await ui.route('**/*',r=>r.abort());
 const source=fs.readFileSync('Torn Commander/MainForm.ModernDashboard.cs','utf8'),coach=fs.readFileSync('Torn Commander/CasinoCoachScript.cs','utf8').split('"""')[1];
 await ui.setContent(source.slice(source.indexOf('<!doctype html>'),source.indexOf('<script>')));
@@ -87,7 +96,14 @@ await ui.locator('#clConfidence').fill('75');await ui.getByRole('button',{name:'
 const cmd=await ui.evaluate(()=>__requests.find(x=>x.cmd==='crimeStart'));assert(cmd.profileId==='main'&&cmd.options.confidence===75&&cmd.options.nerveBudget===100);
 await ui.getByRole('button',{name:'Pause',exact:true}).click();assert(await ui.evaluate(()=>__requests.some(x=>x.cmd==='crimePause')));
 await ui.evaluate(()=>renderCrimeLoop({profileId:'main',options:{confidence:70}}));assert.equal(await ui.locator('#clConfidence').inputValue(),'75','Heartbeat erased draft');
-await ui.evaluate(()=>renderCrimeLoop({profileId:'wife',options:{confidence:100},rows:[]}));assert.equal(await ui.locator('#clConfidence').inputValue(),'100','Account settings retained');
+await ui.evaluate(()=>{S.profileId='wife';renderCrimeLoop({profileId:S.profileId,options:{confidence:100},rows:[]})});assert.equal(await ui.locator('#clConfidence').inputValue(),'100','Account settings retained');
+await ui.locator('#clCrime').selectOption('cracking');
+assert(!(await ui.locator('#clLetterEntry').isChecked()));
+await ui.locator('#clLetterEntry').check();
+assert(await ui.evaluate(()=>__requests.some(x=>x.cmd==='crimeEntryPreference'&&x.profileId==='wife'&&x.options.allowCrackingLetterEntry)));
+await ui.evaluate(()=>renderCrimeLoop({profileId:'main',options:{crime:'cracking'},answers:{'Neighbor #1':'FRASER','Neighbor #2':'SURGERY'}}));
+assert(!(await ui.locator('#clLetterEntry').isChecked()),'Permission leaked to another profile');
+assert.match(await ui.locator('#clAnswers').innerText(),/FRASER[\s\S]*SURGERY/);
 for(const width of [900,600,390]){await ui.setViewportSize({width,height:950});assert(await ui.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),'Crime UI overflows '+width);}
 assert(!errors.length,errors.join(';'));await browser.close();
 console.log('CRIME BROWSER PASSED: native scoped controls and identity, fetch/XHR receipts, duplicate/parallel/uncertain refusal, actual GUI options/pause, draft/profile isolation and responsive layout. Local fixtures; no live nerve spent.');
